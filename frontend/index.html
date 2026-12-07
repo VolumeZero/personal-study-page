@@ -25,6 +25,7 @@
           <button class="nav-link active" data-view="dashboard"><span class="nav-icon">⌂</span>Overview</button>
           <button class="nav-link" data-view="classes"><span class="nav-icon">▤</span>My classes</button>
           <button class="nav-link" data-view="assignments"><span class="nav-icon">◷</span>Assignments</button>
+          <button class="nav-link" data-view="calendar"><span class="nav-icon">▦</span>Calendar</button>
           <button class="nav-link" data-view="quizzes"><span class="nav-icon">⌁</span>Quiz lab</button>
           <button class="nav-link" data-view="notes"><span class="nav-icon">▤</span>Notes</button>
           <button class="nav-link" data-view="settings"><span class="nav-icon">⚙</span>Settings</button>
@@ -59,6 +60,7 @@
         </div>
         <input type="hidden" name="id">
         <label>Class name<input name="name" required maxlength="70" placeholder="e.g. ICT / Networking"></label>
+        <label>Course color<input name="color" type="color" value="#85e0c1"></label>
         <label>Instructor <span class="optional">(optional)</span><input name="instructor" maxlength="70" placeholder="Instructor name"></label>
         <label>Room or notes <span class="optional">(optional)</span><input name="details" maxlength="100" placeholder="Room, meeting time, or a note"></label>
         <div class="dialog-actions"><button type="button" class="button button-quiet" data-close-dialog>Cancel</button><button class="button button-primary" type="submit">Save class <span>↗</span></button></div>
@@ -74,6 +76,31 @@
         <label>Class<select name="classId" required></select></label>
         <label>Due date <span class="optional">(optional)</span><input name="dueDate" type="date"></label>
         <div class="dialog-actions"><button type="button" class="button button-quiet" data-close-dialog>Cancel</button><button class="button button-primary" type="submit">Add assignment <span>↗</span></button></div>
+      </form>
+    </dialog>
+    <dialog id="calendar-event-dialog" class="form-dialog calendar-event-dialog">
+      <form id="calendar-event-form">
+        <div class="dialog-heading">
+          <div><span class="eyebrow">CLASS SCHEDULE</span><h2 id="calendar-event-dialog-title">Add a calendar event</h2></div>
+          <button type="button" class="icon-button" data-close-dialog aria-label="Close">×</button>
+        </div>
+        <input type="hidden" name="id">
+        <label>Event name<input name="title" required maxlength="100" placeholder="e.g. Networking lab"></label>
+        <label>Course<select name="classId" required></select></label>
+        <label>Event type<select name="type"><option value="lecture">Lecture</option><option value="lab">Lab</option><option value="exam">Exam</option><option value="other">Other</option></select></label>
+        <div class="calendar-event-fields">
+          <label>Date<input name="startDate" type="date" required></label>
+          <label>Start time<input name="startTime" type="time" required value="09:00"></label>
+          <label>End time<input name="endTime" type="time" required value="10:00"></label>
+        </div>
+        <label>Repeat<select name="recurrence"><option value="none">Does not repeat</option><option value="weekly">Weekly</option></select></label>
+        <label id="recurrence-end-row" hidden>Repeat until <span class="optional">(optional)</span><input name="recurrenceEndDate" type="date"></label>
+        <p class="form-hint" id="recurrence-help" hidden>Leave the end date empty to repeat every week until you delete the event.</p>
+        <div class="dialog-actions calendar-dialog-actions">
+          <button type="button" class="button button-danger" data-delete-calendar-event hidden>Delete event</button>
+          <button type="button" class="button button-quiet" data-close-dialog>Cancel</button>
+          <button class="button button-primary" type="submit">Save event <span>↗</span></button>
+        </div>
       </form>
     </dialog>
   </body>

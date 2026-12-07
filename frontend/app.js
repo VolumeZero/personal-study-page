@@ -1,5 +1,6 @@
 const LEGACY_STORAGE_KEY = "fieldnotes-workspace-v1";
 const THEME_STORAGE_KEY = "fieldnotes-theme";
+const CLASS_COLORS = ["#85e0c1", "#a7c8ff", "#f1c987", "#ff9a94", "#c0a2f5", "#9ed5db"];
 const THEME_PALETTES = [
   { id: "network", name: "Network", description: "Mint accents on deep navy." },
   { id: "ocean", name: "Ocean", description: "Cool blue accents and midnight blue surfaces." },
@@ -9,10 +10,13 @@ const THEME_PALETTES = [
 ];
 const app = document.querySelector("#app");
 const toast = document.querySelector("#toast");
-const titles = { dashboard: "Overview", classes: "My classes", assignments: "Assignments", quizzes: "Quiz lab", notes: "Notes", settings: "Settings", "quiz-run": "Quiz lab", "quiz-results": "Quiz results" };
+const titles = { dashboard: "Overview", classes: "My classes", assignments: "Assignments", calendar: "Calendar", quizzes: "Quiz lab", notes: "Notes", settings: "Settings", "quiz-run": "Quiz lab", "quiz-results": "Quiz results" };
 let page = "dashboard";
 let activeTheme = "network";
 let workspace = { classes: [], assignments: [], quizzes: [], quizClasses: {} };
+let calendarDate = new Date();
+let calendarEvents = [];
+let calendarRequestId = 0;
 let quizLibrary = [];
 let activeQuiz = null;
 let quizIndex = 0;
@@ -33,6 +37,19 @@ let noteSearchLoading = false;
 let noteSearchTimer;
 let noteSearchRequestId = 0;
 let toastTimer;
+
+function classColor(item, index = 0) {
+  return /^#[0-9a-f]{6}$/i.test(item?.color ?? "")
+    ? item.color
+    : CLASS_COLORS[index % CLASS_COLORS.length];
+}
+
+function normalizeClassColors() {
+  workspace.classes = workspace.classes.map((item, index) => ({
+    ...item,
+    color: classColor(item, index)
+  }));
+}
 
 try {
   const savedTheme = localStorage.getItem(THEME_STORAGE_KEY);
@@ -82,14 +99,16 @@ async function loadWorkspace() {
 
   if (serverIsEmpty) {
     workspace = readLegacyWorkspace() ?? {
-      classes: [{ id: "ict-networking", name: "ICT / Networking", instructor: "", details: "Cabling, networking & infrastructure" }],
+      classes: [{ id: "ict-networking", name: "ICT / Networking", instructor: "", details: "Cabling, networking & infrastructure", color: CLASS_COLORS[0] }],
       assignments: [],
       quizzes: [],
       quizClasses: {}
     };
+    normalizeClassColors();
     if (!await saveWorkspace()) throw new Error("The initial workspace could not be saved to the server.");
   } else {
     workspace = savedWorkspace;
+    normalizeClassColors();
   }
 
   try {
@@ -188,11 +207,101 @@ function render() {
   if (page === "dashboard") renderDashboard();
   else if (page === "classes") renderClasses();
   else if (page === "assignments") renderAssignments();
+  else if (page === "calendar") void renderCalendar();
   else if (page === "quizzes") renderQuizzes();
   else if (page === "notes") void renderNotes();
   else if (page === "settings") renderSettings();
   else if (page === "quiz-run") renderQuizQuestion();
   else if (page === "quiz-results") renderQuizResults();
+}
+
+function dateKey(date) {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+function calendarClassColor(classId, suppliedColor = "") {
+  if (/^#[0-9a-f]{6}$/i.test(suppliedColor)) return suppliedColor;
+  const index = workspace.classes.findIndex((item) => item.id === classId);
+  return classColor(workspace.classes[index], Math.max(index, 0));
+}
+
+async function renderCalendar() {
+  const requestId = ++calendarRequestId;
+  const monthStart = new Date(calendarDate.getFullYear(), calendarDate.getMonth(), 1);
+  const gridStart = new Date(monthStart);
+  gridStart.setDate(gridStart.getDate() - ((gridStart.getDay() + 6) % 7));
+  const gridEnd = new Date(gridStart);
+  gridEnd.setDate(gridEnd.getDate() + 41);
+  const start = dateKey(gridStart);
+  const end = dateKey(gridEnd);
+
+  app.innerHTML = `<div class="loading-state">Loading your calendar…</div>`;
+  try {
+    const response = await fetch(`/api/calendar/events?start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}`);
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || `Calendar request failed with status ${response.status}.`);
+    if (requestId !== calendarRequestId || page !== "calendar") return;
+    calendarEvents = data.events;
+    renderCalendarGrid(gridStart, start, end);
+  } catch (error) {
+    if (requestId !== calendarRequestId || page !== "calendar") return;
+    console.error("Could not load calendar events.", error);
+    app.innerHTML = `<section class="section-card"><div class="section-heading"><div><h2>Calendar unavailable</h2><p>${escapeHtml(error.message)}</p></div></div><div class="assignment-list"><button class="button button-primary" data-retry-calendar>Try again</button></div></section>`;
+  }
+}
+
+function renderCalendarGrid(gridStart, start, end) {
+  const monthLabel = calendarDate.toLocaleDateString(undefined, { month: "long", year: "numeric" });
+  const today = dateKey(new Date());
+  const classRows = workspace.classes.map((item, index) => `
+    <span class="calendar-legend-item"><i style="--course-color:${classColor(item, index)}"></i>${escapeHtml(item.name)}</span>`).join("");
+  const weekdays = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+    .map((day) => `<span>${day}</span>`).join("");
+  const dayCells = Array.from({ length: 42 }, (_, index) => {
+    const date = new Date(gridStart);
+    date.setDate(gridStart.getDate() + index);
+    const key = dateKey(date);
+    const inMonth = date.getMonth() === calendarDate.getMonth();
+    const dayEvents = calendarEvents.filter((item) => item.date === key);
+    const assignments = workspace.assignments.filter((item) => item.dueDate === key);
+    const eventRows = dayEvents.map((item) => `
+      <button class="calendar-event" type="button" data-edit-calendar-event="${escapeHtml(item.eventId)}" style="--course-color:${calendarClassColor(item.classId, item.classColor)}" title="${escapeHtml(`${item.startTime}–${item.endTime} · ${item.className} · ${item.title}`)}">
+        <span class="calendar-event-time">${escapeHtml(item.startTime)}</span><strong>${escapeHtml(item.title)}</strong><small>${escapeHtml(item.type)}</small>
+      </button>`).join("");
+    const assignmentRows = assignments.map((item) => `
+      <div class="calendar-event calendar-assignment ${item.done ? "is-done" : ""}" style="--course-color:${calendarClassColor(item.classId)}" title="${escapeHtml(`${className(item.classId)} · assignment due`)}">
+        <span class="calendar-event-time">Due</span><strong>${escapeHtml(item.title)}</strong><small>${item.done ? "completed" : "assignment"}</small>
+      </div>`).join("");
+    return `<article class="calendar-day ${inMonth ? "" : "outside-month"} ${key === today ? "is-today" : ""}">
+      <div class="calendar-day-heading"><span>${date.getDate()}</span><button type="button" data-add-calendar-event data-calendar-date="${key}" aria-label="Add event on ${escapeHtml(date.toLocaleDateString())}" title="Add event">＋</button></div>
+      <div class="calendar-day-events">${eventRows}${assignmentRows}</div>
+    </article>`;
+  }).join("");
+  const addEventButton = workspace.classes.length
+    ? `<button class="button button-primary" data-add-calendar-event>＋ Add event</button>`
+    : `<button class="button button-primary" data-view="classes">＋ Add a class first</button>`;
+
+  app.innerHTML = `
+    <div class="calendar-page">
+      <div class="calendar-toolbar">
+        <div><span class="eyebrow">YOUR COURSE SCHEDULE</span><h1>${escapeHtml(monthLabel)}</h1></div>
+        <div class="calendar-controls">
+          <button class="button button-quiet" type="button" data-calendar-today>Today</button>
+          <button class="icon-button calendar-month-button" type="button" data-calendar-prev aria-label="Previous month">‹</button>
+          <button class="icon-button calendar-month-button" type="button" data-calendar-next aria-label="Next month">›</button>
+          ${addEventButton}
+        </div>
+      </div>
+      ${classRows ? `<div class="calendar-legend">${classRows}<span class="calendar-legend-type"><i></i>Lecture / lab / exam</span><span class="calendar-legend-type assignment-key"><i></i>Assignment due</span></div>` : `<div class="calendar-empty-hint">Add a class to schedule events and color-code your timetable.</div>`}
+      <section class="calendar-grid" aria-label="${escapeHtml(monthLabel)} calendar">
+        <div class="calendar-weekdays">${weekdays}</div>
+        <div class="calendar-days">${dayCells}</div>
+      </section>
+      <p class="calendar-footnote">Showing ${escapeHtml(start)} through ${escapeHtml(end)}. Weekly events repeat until their optional end date.</p>
+    </div>`;
 }
 
 async function fetchNotesIndex() {
@@ -521,8 +630,8 @@ function renderDashboard() {
   const featuredAction = featuredQuiz
     ? `<button class="button button-primary button-small" data-start-quiz="${escapeHtml(featuredQuiz.id)}">Practice today's quiz <span>↗</span></button>`
     : `<button class="button button-primary button-small" data-view="quizzes">Browse quizzes <span>↗</span></button>`;
-  const classRows = workspace.classes.slice(0, 4).map((item) => `
-    <div class="class-row"><span class="class-swatch"></span><div class="class-row-copy"><strong>${escapeHtml(item.name)}</strong><span>${escapeHtml(item.instructor || item.details || "Class workspace")}</span></div><span class="class-count">${workspace.assignments.filter((a) => a.classId === item.id && !a.done).length} OPEN</span></div>
+  const classRows = workspace.classes.slice(0, 4).map((item, index) => `
+    <div class="class-row"><span class="class-swatch" style="--course-color:${classColor(item, index)}"></span><div class="class-row-copy"><strong>${escapeHtml(item.name)}</strong><span>${escapeHtml(item.instructor || item.details || "Class workspace")}</span></div><span class="class-count">${workspace.assignments.filter((a) => a.classId === item.id && !a.done).length} OPEN</span></div>
   `).join("");
   const assignmentRows = sortedAssignments().slice(0, 5).map((item) => {
     const dateClass = item.dueDate && new Date(`${item.dueDate}T00:00:00`) - new Date(new Date().toDateString()) <= 2 * 86400000 ? "soon" : "";
@@ -543,9 +652,9 @@ function renderDashboard() {
 }
 
 function renderClasses() {
-  const cards = workspace.classes.map((item) => {
+  const cards = workspace.classes.map((item, index) => {
     const open = workspace.assignments.filter((a) => a.classId === item.id && !a.done).length;
-    return `<article class="course-card"><div class="course-accent"></div><div class="course-card-body"><div class="course-card-top"><div><h3>${escapeHtml(item.name)}</h3><p>${escapeHtml(item.instructor || "Instructor not added")}</p></div><div class="row-actions"><button class="icon-button" data-edit-class="${escapeHtml(item.id)}" aria-label="Edit ${escapeHtml(item.name)}">✎</button><button class="icon-button" data-delete-class="${escapeHtml(item.id)}" aria-label="Delete ${escapeHtml(item.name)}">×</button></div></div><div class="course-card-bottom"><span>${escapeHtml(item.details || "No room or notes yet")}</span><span>${open} OPEN</span></div></div></article>`;
+    return `<article class="course-card"><div class="course-accent" style="--course-color:${classColor(item, index)}"></div><div class="course-card-body"><div class="course-card-top"><div><h3>${escapeHtml(item.name)}</h3><p>${escapeHtml(item.instructor || "Instructor not added")}</p></div><div class="row-actions"><button class="icon-button" data-edit-class="${escapeHtml(item.id)}" aria-label="Edit ${escapeHtml(item.name)}">✎</button><button class="icon-button" data-delete-class="${escapeHtml(item.id)}" aria-label="Delete ${escapeHtml(item.name)}">×</button></div></div><div class="course-card-bottom"><span>${escapeHtml(item.details || "No room or notes yet")}</span><span>${open} OPEN</span></div></div></article>`;
   }).join("");
   app.innerHTML = `${pageHeading("YOUR COURSE LIST", "My classes.", "A tidy place for the courses you’re taking.", `<button class="button button-primary" data-add-class>＋ Add a class</button>`)}
     <div class="course-grid">${cards || `<div class="section-card empty-state">No classes here yet. Add a class to start organizing your semester.</div>`}</div>`;
@@ -662,6 +771,8 @@ function openClassDialog(item) {
   form.reset();
   form.elements.id.value = item?.id ?? "";
   form.elements.name.value = item?.name ?? "";
+  const itemIndex = item ? workspace.classes.findIndex((entry) => entry.id === item.id) : workspace.classes.length;
+  form.elements.color.value = classColor(item, Math.max(itemIndex, 0));
   form.elements.instructor.value = item?.instructor ?? "";
   form.elements.details.value = item?.details ?? "";
   document.querySelector("#class-dialog-title").textContent = item ? "Edit class" : "Add a class";
@@ -679,6 +790,83 @@ function openAssignmentDialog() {
   form.elements.classId.innerHTML = workspace.classes.map((item) => `<option value="${escapeHtml(item.id)}">${escapeHtml(item.name)}</option>`).join("");
   document.querySelector("#assignment-dialog").showModal();
   form.elements.title.focus();
+}
+
+function openCalendarEventDialog(eventItem = null, selectedDate = dateKey(calendarDate)) {
+  if (!workspace.classes.length) {
+    showToast("Add a class before creating a calendar event.");
+    return;
+  }
+  const form = document.querySelector("#calendar-event-form");
+  form.reset();
+  form.elements.id.value = eventItem?.eventId ?? "";
+  form.elements.title.value = eventItem?.title ?? "";
+  form.elements.classId.innerHTML = workspace.classes.map((item, index) =>
+    `<option value="${escapeHtml(item.id)}" ${eventItem?.classId === item.id ? "selected" : ""}>${escapeHtml(item.name)}</option>`
+  ).join("");
+  form.elements.type.value = eventItem?.type ?? "lecture";
+  form.elements.startDate.value = eventItem?.startDate ?? selectedDate;
+  form.elements.startTime.value = eventItem?.startTime ?? "09:00";
+  form.elements.endTime.value = eventItem?.endTime ?? "10:00";
+  form.elements.recurrence.value = eventItem?.recurrence ?? "none";
+  form.elements.recurrenceEndDate.value = eventItem?.recurrenceEndDate ?? "";
+  document.querySelector("#calendar-event-dialog-title").textContent = eventItem ? "Edit calendar event" : "Add a calendar event";
+  const deleteButton = document.querySelector("[data-delete-calendar-event]");
+  deleteButton.hidden = !eventItem;
+  deleteButton.textContent = eventItem?.recurrence === "weekly" ? "Delete series" : "Delete event";
+  updateRecurrenceFields();
+  document.querySelector("#calendar-event-dialog").showModal();
+  form.elements.title.focus();
+}
+
+function updateRecurrenceFields() {
+  const weekly = document.querySelector("#calendar-event-form").elements.recurrence.value === "weekly";
+  document.querySelector("#recurrence-end-row").hidden = !weekly;
+  document.querySelector("#recurrence-help").hidden = !weekly;
+}
+
+async function saveCalendarEvent(form) {
+  const id = form.elements.id.value;
+  const payload = {
+    title: form.elements.title.value.trim(),
+    classId: form.elements.classId.value,
+    type: form.elements.type.value,
+    startDate: form.elements.startDate.value,
+    startTime: form.elements.startTime.value,
+    endTime: form.elements.endTime.value,
+    recurrence: form.elements.recurrence.value,
+    recurrenceEndDate: form.elements.recurrenceEndDate.value
+  };
+  if (id) payload.id = id;
+  try {
+    const response = await fetch("/api/calendar/events", {
+      method: id ? "PUT" : "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload)
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || `Calendar event save failed with status ${response.status}.`);
+    form.closest("dialog").close();
+    await renderCalendar();
+    showToast(id ? "Calendar event updated." : "Calendar event added.");
+  } catch (error) {
+    console.error("Could not save calendar event.", error);
+    showToast(error.message);
+  }
+}
+
+async function deleteCalendarEvent(eventId) {
+  try {
+    const response = await fetch(`/api/calendar/events?id=${encodeURIComponent(eventId)}`, { method: "DELETE" });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || `Calendar event delete failed with status ${response.status}.`);
+    document.querySelector("#calendar-event-dialog").close();
+    await renderCalendar();
+    showToast("Calendar event deleted.");
+  } catch (error) {
+    console.error("Could not delete calendar event.", error);
+    showToast(error.message);
+  }
 }
 
 function validateQuiz(quiz) {
@@ -743,6 +931,41 @@ document.addEventListener("click", async (event) => {
   }
   if (target.hasAttribute("data-retry-notes")) {
     await renderNotes();
+    return;
+  }
+  if (target.hasAttribute("data-retry-calendar")) {
+    await renderCalendar();
+    return;
+  }
+  if (target.hasAttribute("data-calendar-prev")) {
+    calendarDate = new Date(calendarDate.getFullYear(), calendarDate.getMonth() - 1, 1);
+    await renderCalendar();
+    return;
+  }
+  if (target.hasAttribute("data-calendar-next")) {
+    calendarDate = new Date(calendarDate.getFullYear(), calendarDate.getMonth() + 1, 1);
+    await renderCalendar();
+    return;
+  }
+  if (target.hasAttribute("data-calendar-today")) {
+    calendarDate = new Date();
+    await renderCalendar();
+    return;
+  }
+  if (target.hasAttribute("data-add-calendar-event")) {
+    openCalendarEventDialog(null, target.dataset.calendarDate || dateKey(new Date()));
+    return;
+  }
+  if (target.dataset.editCalendarEvent) {
+    const eventItem = calendarEvents.find((item) => item.eventId === target.dataset.editCalendarEvent);
+    if (eventItem) openCalendarEventDialog(eventItem);
+    return;
+  }
+  if (target.hasAttribute("data-delete-calendar-event")) {
+    const eventId = document.querySelector("#calendar-event-form").elements.id.value;
+    if (eventId && window.confirm("Delete this calendar event and all its weekly occurrences?")) {
+      await deleteCalendarEvent(eventId);
+    }
     return;
   }
   if (target.dataset.openNoteFolder !== undefined) {
@@ -850,6 +1073,10 @@ document.addEventListener("click", async (event) => {
 });
 
 document.addEventListener("submit", async (event) => {
+  if (event.target.matches("#calendar-event-form")) {
+    event.preventDefault();
+    await saveCalendarEvent(event.target);
+  }
   if (event.target.matches("[data-create-folder-form]")) {
     event.preventDefault();
     await createNoteFolder(event.target);
@@ -898,6 +1125,7 @@ document.querySelector("#class-form").addEventListener("submit", async (event) =
   const item = {
     id: id || makeId(),
     name: form.elements.name.value.trim(),
+    color: form.elements.color.value,
     instructor: form.elements.instructor.value.trim(),
     details: form.elements.details.value.trim()
   };
@@ -927,6 +1155,10 @@ document.querySelector("#assignment-form").addEventListener("submit", async (eve
 });
 
 document.addEventListener("change", async (event) => {
+  if (event.target.matches('#calendar-event-form [name="recurrence"]')) {
+    updateRecurrenceFields();
+    return;
+  }
   if (event.target.matches("[data-quiz-class]")) {
     const quizId = event.target.dataset.quizClass;
     if (event.target.value) workspace.quizClasses[quizId] = event.target.value;

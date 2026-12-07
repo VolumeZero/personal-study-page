@@ -21,6 +21,9 @@ docker compose down
 
 - Add, edit, and organize classes.
 - Track assignments, due dates, and completion.
+- View assignment due dates and class events in a month calendar.
+- Add timed lectures, labs, exams, and other events; set events to repeat weekly.
+- Assign each class a color so its events are easy to tell apart.
 - Practice the cabling safety quiz included in `frontend/data/cabling-safety-quiz-2026.json`.
 - Import other quizzes as JSON, assign them to a class on import, and change that class later.
 - The overview features a stable daily quiz pick from the quiz library.
@@ -35,6 +38,11 @@ SQLite file is `./data/fieldnotes.sqlite3` on the host and
 `/data/fieldnotes.sqlite3` in the container. Data survives container rebuilds
 and `docker compose down`. Back it up by copying the database file; removing it
 deletes the saved workspace.
+
+Open **Calendar** to move between months, see assignment due dates, and add or
+edit class events. Events have a start and end time and can repeat weekly; an
+optional end date limits the repeats. Set a class color from **My classes** to
+use that color for its calendar events.
 
 The code is organized into `frontend/` (HTML, CSS, JavaScript, and bundled quiz
 JSON) and `backend/` (the Python API server and its Dockerfile).

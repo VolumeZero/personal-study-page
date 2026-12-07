@@ -1,19 +1,50 @@
+import base64
+import binascii
+import datetime as dt
 import json
 import logging
 import os
+import re
 import sqlite3
+import threading
+import time
+import uuid
 from contextlib import closing
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, urlsplit
-
+from urllib.request import HTTPRedirectHandler, Request, build_opener
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 WEB_ROOT = Path(__file__).resolve().parent.parent / "frontend"
 DATABASE_PATH = Path(os.environ.get("DATABASE_PATH", "/data/fieldnotes.sqlite3"))
 NOTES_ROOT = Path(os.environ.get("NOTES_PATH", "/notes")).resolve()
+VAPID_PRIVATE_KEY_PATH = Path(
+    os.environ.get("VAPID_PRIVATE_KEY_PATH", str(DATABASE_PATH.parent / "vapid_private.pem"))
+)
+VAPID_SUBJECT = os.environ.get("VAPID_SUBJECT", "mailto:fieldnotes@example.com")
 MAX_REQUEST_SIZE = 5 * 1024 * 1024
 MAX_NOTE_REQUEST_SIZE = 2 * 1024 * 1024
 MAX_SEARCH_QUERY_LENGTH = 200
+MAX_CALENDAR_REQUEST_SIZE = 32 * 1024
+CLASS_COLORS = ("#85e0c1", "#a7c8ff", "#f1c987", "#ff9a94", "#c0a2f5", "#9ed5db")
+EVENT_TYPES = {"lecture", "lab", "exam", "other"}
+REMINDER_TYPES = {"day_before", "due_date", "overdue_daily"}
+DISCORD_EVENTS = {
+    "due_reminder",
+    "assignment_created",
+    "assignment_updated",
+    "assignment_completed",
+}
+PUSH_ENDPOINT_HOSTS = {
+    "fcm.googleapis.com",
+    "push.services.mozilla.com",
+    "updates.push.services.mozilla.com",
+    "web.push.apple.com",
+}
+DISCORD_WEBHOOK_PATH = re.compile(r"^/api/webhooks/\d+/[A-Za-z0-9._-]+$")
+VAPID_PUBLIC_KEY = ""
 
 
 def notes_path(relative_path, allow_root=False):
@@ -111,6 +142,151 @@ def connect_database():
     return connection
 
 
+def initialize_vapid_keys():
+    global VAPID_PUBLIC_KEY
+    VAPID_PRIVATE_KEY_PATH.parent.mkdir(parents=True, exist_ok=True)
+    if VAPID_PRIVATE_KEY_PATH.exists():
+        private_key = serialization.load_pem_private_key(
+            VAPID_PRIVATE_KEY_PATH.read_bytes(), password=None
+        )
+    else:
+        private_key = ec.generate_private_key(ec.SECP256R1())
+        key_bytes = private_key.private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption(),
+        )
+        with VAPID_PRIVATE_KEY_PATH.open("xb") as key_file:
+            key_file.write(key_bytes)
+        VAPID_PRIVATE_KEY_PATH.chmod(0o600)
+    if not isinstance(private_key, ec.EllipticCurvePrivateKey) or not isinstance(
+        private_key.curve, ec.SECP256R1
+    ):
+        raise ValueError("The VAPID private key must use the P-256 curve.")
+    public_key = private_key.public_key().public_bytes(
+        serialization.Encoding.X962,
+        serialization.PublicFormat.UncompressedPoint,
+    )
+    VAPID_PUBLIC_KEY = base64.urlsafe_b64encode(public_key).rstrip(b"=").decode("ascii")
+
+
+def parse_iso_date(value, field):
+    if not isinstance(value, str):
+        raise ValueError(f"{field} must use YYYY-MM-DD format.")
+    try:
+        parsed = dt.date.fromisoformat(value)
+    except ValueError as error:
+        raise ValueError(f"{field} must use YYYY-MM-DD format.") from error
+    if parsed.isoformat() != value:
+        raise ValueError(f"{field} must use YYYY-MM-DD format.")
+    return parsed
+
+
+def validate_calendar_event(data):
+    if not isinstance(data, dict):
+        raise ValueError("Calendar event must be an object.")
+    event_id = data.get("id")
+    if event_id is not None:
+        required_text(event_id, "Event id")
+        if len(event_id) > 100:
+            raise ValueError("Event id is too long.")
+    title = required_text(data.get("title"), "Event title").strip()
+    if len(title) > 100:
+        raise ValueError("Event title must be 100 characters or fewer.")
+    class_id = required_text(data.get("classId"), "Event classId")
+    event_type = data.get("type")
+    if not isinstance(event_type, str) or event_type not in EVENT_TYPES:
+        raise ValueError("Choose a valid calendar event type.")
+    start_date = parse_iso_date(data.get("startDate"), "Start date")
+    start_time = data.get("startTime")
+    end_time = data.get("endTime")
+    if not isinstance(start_time, str) or not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", start_time):
+        raise ValueError("Start time must use HH:MM in 24-hour time.")
+    if not isinstance(end_time, str) or not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", end_time):
+        raise ValueError("End time must use HH:MM in 24-hour time.")
+    if end_time <= start_time:
+        raise ValueError("End time must be later than start time.")
+    recurrence = data.get("recurrence", "none")
+    if not isinstance(recurrence, str) or recurrence not in {"none", "weekly"}:
+        raise ValueError("Choose a valid recurrence.")
+    recurrence_end_date = data.get("recurrenceEndDate", "")
+    if recurrence_end_date:
+        recurrence_end = parse_iso_date(recurrence_end_date, "Repeat until")
+        if recurrence_end < start_date:
+            raise ValueError("Repeat-until date must be on or after the first event.")
+    return {
+        "id": event_id,
+        "title": title,
+        "classId": class_id,
+        "type": event_type,
+        "startDate": start_date.isoformat(),
+        "startTime": start_time,
+        "endTime": end_time,
+        "recurrence": recurrence,
+        "recurrenceEndDate": recurrence_end_date,
+    }
+
+
+def list_calendar_events(start_date, end_date):
+    start = parse_iso_date(start_date, "Range start")
+    end = parse_iso_date(end_date, "Range end")
+    if end < start or (end - start).days > 370:
+        raise ValueError("Calendar range must be between 1 and 371 days.")
+    with closing(connect_database()) as connection:
+        rows = connection.execute(
+            """
+            SELECT e.*, c.name AS class_name, c.color AS class_color
+            FROM calendar_events e
+            JOIN classes c ON c.id = e.class_id
+            WHERE e.start_date <= ?
+              AND (e.recurrence = 'weekly' OR e.start_date >= ?)
+              AND (e.recurrence_end_date = '' OR e.recurrence_end_date >= ?)
+            ORDER BY e.start_date, e.start_time, e.title
+            """,
+            (end.isoformat(), start.isoformat(), start.isoformat()),
+        ).fetchall()
+    occurrences = []
+    for row in rows:
+        first_date = dt.date.fromisoformat(row["start_date"])
+        if row["recurrence"] == "weekly":
+            latest = min(
+                end,
+                dt.date.fromisoformat(row["recurrence_end_date"])
+                if row["recurrence_end_date"]
+                else end,
+            )
+            candidate = first_date
+            if candidate < start:
+                weeks = (start - candidate).days // 7
+                candidate += dt.timedelta(days=weeks * 7)
+                if candidate < start:
+                    candidate += dt.timedelta(days=7)
+            while candidate <= latest:
+                occurrences.append(calendar_occurrence(row, candidate))
+                candidate += dt.timedelta(days=7)
+        elif start <= first_date <= end:
+            occurrences.append(calendar_occurrence(row, first_date))
+    return occurrences
+
+
+def calendar_occurrence(row, event_date):
+    return {
+        "id": f"{row['id']}@{event_date.isoformat()}",
+        "eventId": row["id"],
+        "title": row["title"],
+        "classId": row["class_id"],
+        "className": row["class_name"],
+        "classColor": row["class_color"],
+        "type": row["event_type"],
+        "date": event_date.isoformat(),
+        "startDate": row["start_date"],
+        "startTime": row["start_time"],
+        "endTime": row["end_time"],
+        "recurrence": row["recurrence"],
+        "recurrenceEndDate": row["recurrence_end_date"],
+    }
+
+
 def initialize_database():
     DATABASE_PATH.parent.mkdir(parents=True, exist_ok=True)
     NOTES_ROOT.mkdir(parents=True, exist_ok=True)
@@ -121,7 +297,8 @@ def initialize_database():
                 id TEXT PRIMARY KEY,
                 name TEXT NOT NULL,
                 instructor TEXT NOT NULL DEFAULT '',
-                details TEXT NOT NULL DEFAULT ''
+                details TEXT NOT NULL DEFAULT '',
+                color TEXT NOT NULL DEFAULT ''
             );
             CREATE TABLE IF NOT EXISTS assignments (
                 id TEXT PRIMARY KEY,
@@ -138,15 +315,43 @@ def initialize_database():
                 quiz_id TEXT PRIMARY KEY,
                 class_id TEXT REFERENCES classes(id) ON DELETE SET NULL
             );
+            CREATE TABLE IF NOT EXISTS calendar_events (
+                id TEXT PRIMARY KEY,
+                title TEXT NOT NULL,
+                class_id TEXT NOT NULL REFERENCES classes(id) ON DELETE CASCADE,
+                event_type TEXT NOT NULL,
+                start_date TEXT NOT NULL,
+                start_time TEXT NOT NULL,
+                end_time TEXT NOT NULL,
+                recurrence TEXT NOT NULL DEFAULT 'none'
+                    CHECK (recurrence IN ('none', 'weekly')),
+                recurrence_end_date TEXT NOT NULL DEFAULT ''
+            );
             """
         )
-
-
+        class_columns = {
+            row["name"] for row in connection.execute("PRAGMA table_info(classes)")
+        }
+        if "color" not in class_columns:
+            with connection:
+                connection.execute(
+                    "ALTER TABLE classes ADD COLUMN color TEXT NOT NULL DEFAULT ''"
+                )
 def read_workspace():
     with closing(connect_database()) as connection:
         classes = [
-            {"id": row["id"], "name": row["name"], "instructor": row["instructor"], "details": row["details"]}
-            for row in connection.execute("SELECT id, name, instructor, details FROM classes ORDER BY rowid")
+            {
+                "id": row["id"],
+                "name": row["name"],
+                "instructor": row["instructor"],
+                "details": row["details"],
+                "color": row["color"] or CLASS_COLORS[index % len(CLASS_COLORS)],
+            }
+            for index, row in enumerate(
+                connection.execute(
+                    "SELECT id, name, instructor, details, color FROM classes ORDER BY rowid"
+                )
+            )
         ]
         assignments = [
             {
@@ -198,6 +403,9 @@ def validate_workspace(data):
         required_text(item.get("name"), "Class name")
         required_text(item.get("instructor", ""), "Instructor", allow_empty=True)
         required_text(item.get("details", ""), "Class details", allow_empty=True)
+        color = item.get("color", "")
+        if not isinstance(color, str) or (color and not re.fullmatch(r"#[0-9A-Fa-f]{6}", color)):
+            raise ValueError("Class color must be a six-digit hex color.")
         if class_id in class_ids:
             raise ValueError("Class ids must be unique.")
         class_ids.add(class_id)
@@ -208,7 +416,9 @@ def validate_workspace(data):
         assignment_id = required_text(item.get("id"), "Assignment id")
         required_text(item.get("title"), "Assignment title")
         class_id = required_text(item.get("classId"), "Assignment classId")
-        required_text(item.get("dueDate", ""), "Assignment dueDate", allow_empty=True)
+        due_date = required_text(item.get("dueDate", ""), "Assignment dueDate", allow_empty=True)
+        if due_date:
+            parse_iso_date(due_date, "Assignment dueDate")
         if class_id not in class_ids:
             raise ValueError("Each assignment must refer to an existing class.")
         if type(item.get("done")) is not bool:
@@ -234,6 +444,570 @@ def validate_workspace(data):
         required_text(class_id, "Quiz class assignment classId")
         if class_id not in class_ids:
             raise ValueError("Each quiz class assignment must refer to an existing class.")
+
+
+def validate_discord_webhook_url(value):
+    if not isinstance(value, str) or len(value) > 500:
+        raise ValueError("Enter a valid Discord webhook URL.")
+    try:
+        parsed = urlsplit(value.strip())
+        port = parsed.port
+    except ValueError as error:
+        raise ValueError("Enter a valid Discord webhook URL.") from error
+    if (
+        parsed.scheme != "https"
+        or parsed.hostname not in {"discord.com", "discordapp.com"}
+        or port not in (None, 443)
+        or parsed.username is not None
+        or parsed.password is not None
+        or parsed.query
+        or parsed.fragment
+        or not DISCORD_WEBHOOK_PATH.fullmatch(parsed.path)
+    ):
+        raise ValueError("Use a Discord HTTPS webhook URL from discord.com or discordapp.com.")
+    return value.strip()
+
+
+def validate_push_endpoint(value):
+    if not isinstance(value, str) or len(value) > 2048:
+        raise ValueError("The push subscription endpoint is invalid.")
+    try:
+        parsed = urlsplit(value)
+        port = parsed.port
+    except ValueError as error:
+        raise ValueError("The push subscription endpoint is invalid.") from error
+    if (
+        parsed.scheme != "https"
+        or parsed.hostname not in PUSH_ENDPOINT_HOSTS
+        or port not in (None, 443)
+        or parsed.username is not None
+        or parsed.password is not None
+        or not parsed.path
+    ):
+        raise ValueError("The push subscription endpoint is not a supported push service.")
+    return value
+
+
+def decode_subscription_key(value, field, expected_length):
+    if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", value):
+        raise ValueError(f"The push subscription {field} key is invalid.")
+    try:
+        decoded = base64.urlsafe_b64decode(value + "=" * (-len(value) % 4))
+    except (ValueError, binascii.Error) as error:
+        raise ValueError(f"The push subscription {field} key is invalid.") from error
+    if len(decoded) != expected_length:
+        raise ValueError(f"The push subscription {field} key is invalid.")
+    return value
+
+
+def validate_push_subscription(data):
+    if not isinstance(data, dict):
+        raise ValueError("Push subscription must be an object.")
+    endpoint = validate_push_endpoint(data.get("endpoint"))
+    keys = data.get("keys")
+    if not isinstance(keys, dict):
+        raise ValueError("Push subscription keys are missing.")
+    return {
+        "endpoint": endpoint,
+        "keys": {
+            "p256dh": decode_subscription_key(keys.get("p256dh"), "p256dh", 65),
+            "auth": decode_subscription_key(keys.get("auth"), "auth", 16),
+        },
+    }
+
+
+def validate_timezone(value):
+    if not isinstance(value, str) or len(value) > 80:
+        raise ValueError("Choose a valid time zone.")
+    try:
+        ZoneInfo(value)
+    except (ZoneInfoNotFoundError, ValueError) as error:
+        raise ValueError("Choose a valid time zone.") from error
+    return value
+
+
+def validate_reminder_settings(reminders, reminder_time, time_zone):
+    if (
+        not isinstance(reminders, list)
+        or any(not isinstance(item, str) or item not in REMINDER_TYPES for item in reminders)
+        or len(reminders) != len(set(reminders))
+    ):
+        raise ValueError("Choose valid assignment reminder options.")
+    if not isinstance(reminder_time, str) or not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", reminder_time):
+        raise ValueError("Reminder time must use HH:MM in 24-hour time.")
+    return reminders, reminder_time, validate_timezone(time_zone)
+
+
+def validate_discord_events(events):
+    if (
+        not isinstance(events, list)
+        or any(not isinstance(event, str) or event not in DISCORD_EVENTS for event in events)
+        or len(events) != len(set(events))
+    ):
+        raise ValueError("Choose valid Discord notification events.")
+    return events
+
+
+def notification_settings_row(connection):
+    row = connection.execute(
+        "SELECT * FROM notification_settings WHERE id = 1"
+    ).fetchone()
+    if row is None:
+        raise RuntimeError("Notification settings have not been initialized.")
+    return row
+
+
+def utc_now():
+    return dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
+
+
+def read_notification_settings():
+    with closing(connect_database()) as connection:
+        row = notification_settings_row(connection)
+        subscription_count = connection.execute(
+            "SELECT COUNT(*) FROM push_subscriptions"
+        ).fetchone()[0]
+    return {
+        "reminders": json.loads(row["reminders_json"]),
+        "reminderTime": row["reminder_time"],
+        "timeZone": row["time_zone"],
+        "discordConfigured": bool(row["discord_webhook_url"]),
+        "discordEvents": json.loads(row["discord_events_json"]),
+        "pushSubscriptionCount": subscription_count,
+        "vapidPublicKey": VAPID_PUBLIC_KEY,
+    }
+
+
+def save_notification_settings(data):
+    reminders, reminder_time, time_zone = validate_reminder_settings(
+        data.get("reminders"), data.get("reminderTime"), data.get("timeZone")
+    )
+    discord_events = validate_discord_events(data.get("discordEvents"))
+    webhook_url = data.get("discordWebhook", "")
+    remove_webhook = data.get("removeDiscordWebhook", False)
+    if not isinstance(webhook_url, str) or type(remove_webhook) is not bool:
+        raise ValueError("Discord webhook settings are invalid.")
+    if webhook_url.strip() and remove_webhook:
+        raise ValueError("Enter a new webhook URL or remove the saved webhook, not both.")
+    if webhook_url.strip():
+        webhook_url = validate_discord_webhook_url(webhook_url)
+    with closing(connect_database()) as connection:
+        with connection:
+            row = notification_settings_row(connection)
+            saved_webhook = "" if remove_webhook else webhook_url or row["discord_webhook_url"]
+            connection.execute(
+                """
+                UPDATE notification_settings
+                SET reminders_json = ?, reminder_time = ?, time_zone = ?,
+                    discord_webhook_url = ?, discord_events_json = ?
+                WHERE id = 1
+                """,
+                (
+                    json.dumps(reminders),
+                    reminder_time,
+                    time_zone,
+                    saved_webhook,
+                    json.dumps(discord_events),
+                ),
+            )
+
+
+def save_push_subscription(data):
+    subscription = validate_push_subscription(data.get("subscription"))
+    time_zone = validate_timezone(data.get("timeZone"))
+    now = utc_now()
+    with closing(connect_database()) as connection:
+        with connection:
+            connection.execute(
+                """
+                INSERT INTO push_subscriptions (endpoint, subscription_json, created_at)
+                VALUES (?, ?, ?)
+                ON CONFLICT(endpoint) DO UPDATE SET
+                    subscription_json = excluded.subscription_json,
+                    created_at = excluded.created_at
+                """,
+                (subscription["endpoint"], json.dumps(subscription), now),
+            )
+            connection.execute(
+                "UPDATE notification_settings SET time_zone = ? WHERE id = 1",
+                (time_zone,),
+            )
+
+
+def remove_push_subscription(data):
+    endpoint = validate_push_endpoint(data.get("endpoint"))
+    with closing(connect_database()) as connection:
+        with connection:
+            connection.execute("DELETE FROM push_subscriptions WHERE endpoint = ?", (endpoint,))
+
+
+class NotificationDeliveryError(Exception):
+    def __init__(self, message, retryable=True, expired=False):
+        super().__init__(message)
+        self.retryable = retryable
+        self.expired = expired
+
+
+class RejectWebhookRedirect(HTTPRedirectHandler):
+    def redirect_request(self, request, response, code, message, headers, new_url):
+        return None
+
+
+def send_discord_message(webhook_url, content):
+    webhook_url = validate_discord_webhook_url(webhook_url)
+    request = Request(
+        webhook_url,
+        data=json.dumps(
+            {"content": content[:1900], "allowed_mentions": {"parse": []}}
+        ).encode("utf-8"),
+        headers={"Content-Type": "application/json", "User-Agent": "Fieldnotes/1.0"},
+        method="POST",
+    )
+    try:
+        with build_opener(RejectWebhookRedirect).open(request, timeout=10) as response:
+            if response.status not in (200, 204):
+                raise NotificationDeliveryError(
+                    f"Discord returned HTTP {response.status}.",
+                    retryable=response.status == 429 or response.status >= 500,
+                )
+    except HTTPError as error:
+        raise NotificationDeliveryError(
+            f"Discord returned HTTP {error.code}.",
+            retryable=error.code == 429 or error.code >= 500,
+        ) from error
+    except (URLError, TimeoutError, OSError) as error:
+        raise NotificationDeliveryError("Discord could not be reached.") from error
+
+
+def discord_message(payload):
+    event = payload["event"]
+    title = payload.get("title", "Assignment")
+    course = payload.get("className", "Class")
+    due_date = payload.get("dueDate", "")
+    if event == "due_reminder":
+        reminder_type = payload.get("reminderType")
+        overdue_days = payload.get("daysOverdue", 1)
+        overdue_unit = "day" if overdue_days == 1 else "days"
+        heading = {
+            "day_before": "Assignment reminder: due tomorrow",
+            "due_date": "Assignment reminder: due today",
+            "overdue_daily": f"Assignment reminder: {overdue_days} {overdue_unit} overdue",
+        }.get(reminder_type, "Assignment due-date reminder")
+    else:
+        heading = {
+            "assignment_created": "Assignment added",
+            "assignment_updated": "Assignment updated",
+            "assignment_completed": "Assignment completed",
+        }.get(event, "Assignment update")
+    details = [f"**{title}**", f"Class: {course}"]
+    if due_date:
+        try:
+            due_date = dt.date.fromisoformat(due_date).strftime("%b %d, %Y").replace(" 0", " ")
+        except ValueError:
+            pass
+        details.append(f"Due: {due_date}")
+    return f"**{heading}**\n" + "\n".join(details)
+
+
+def send_push_notification(subscription, payload):
+    try:
+        webpush(
+            subscription_info=subscription,
+            data=json.dumps(payload, ensure_ascii=False),
+            vapid_private_key=str(VAPID_PRIVATE_KEY_PATH),
+            vapid_claims={"sub": VAPID_SUBJECT},
+            ttl=3600,
+        )
+    except WebPushException as error:
+        response = getattr(error, "response", None)
+        status = getattr(response, "status_code", None)
+        if status in (404, 410):
+            raise NotificationDeliveryError(
+                "Push subscription expired.", retryable=False, expired=True
+            ) from error
+        raise NotificationDeliveryError(
+            f"Push service returned HTTP {status}." if status else "Push delivery failed.",
+            retryable=status is None or status == 429 or status >= 500,
+        ) from error
+
+
+def enqueue_outbox(connection, channel, target, event_key, payload):
+    now = utc_now()
+    connection.execute(
+        """
+        INSERT OR IGNORE INTO notification_outbox
+            (channel, target, event_key, payload_json, created_at, next_attempt_at)
+        VALUES (?, ?, ?, ?, ?, ?)
+        """,
+        (channel, target, event_key, json.dumps(payload, ensure_ascii=False), now, now),
+    )
+
+
+def queue_assignment_change_events(connection, previous_assignments, new_assignments, class_names):
+    settings = notification_settings_row(connection)
+    if not settings["discord_webhook_url"]:
+        return
+    enabled_events = set(json.loads(settings["discord_events_json"]))
+    previous_by_id = {item["id"]: item for item in previous_assignments}
+    for assignment in new_assignments:
+        previous = previous_by_id.get(assignment["id"])
+        if previous is None:
+            events = ["assignment_created"]
+        else:
+            events = []
+            if (
+                previous["title"] != assignment["title"]
+                or previous["classId"] != assignment["classId"]
+                or previous["dueDate"] != assignment.get("dueDate", "")
+            ):
+                events.append("assignment_updated")
+            if not previous["done"] and assignment["done"]:
+                events.append("assignment_completed")
+        for event in events:
+            if event not in enabled_events:
+                continue
+            payload = {
+                "event": event,
+                "title": assignment["title"],
+                "className": class_names.get(assignment["classId"], "Class"),
+                "dueDate": assignment.get("dueDate", ""),
+            }
+            enqueue_outbox(
+                connection,
+                "discord",
+                "discord",
+                f"assignment:{assignment['id']}:{event}:{uuid.uuid4().hex}",
+                payload,
+            )
+
+
+def enqueue_due_reminders():
+    with closing(connect_database()) as connection:
+        settings = notification_settings_row(connection)
+        reminders = set(json.loads(settings["reminders_json"]))
+        discord_events = set(json.loads(settings["discord_events_json"]))
+        discord_configured = bool(settings["discord_webhook_url"])
+        subscriptions = [
+            row["endpoint"]
+            for row in connection.execute("SELECT endpoint FROM push_subscriptions")
+        ]
+        if not reminders or (
+            not subscriptions and not (discord_configured and "due_reminder" in discord_events)
+        ):
+            return
+        zone = ZoneInfo(settings["time_zone"])
+        now = dt.datetime.now(dt.timezone.utc).astimezone(zone)
+        if now.time().replace(second=0, microsecond=0) < dt.time.fromisoformat(settings["reminder_time"]):
+            return
+        assignments = connection.execute(
+            """
+            SELECT a.id, a.title, a.class_id, a.due_date, c.name AS class_name
+            FROM assignments a
+            JOIN classes c ON c.id = a.class_id
+            WHERE a.done = 0 AND a.due_date != ''
+            """
+        ).fetchall()
+        with connection:
+            for assignment in assignments:
+                due_date = dt.date.fromisoformat(assignment["due_date"])
+                days_until_due = (due_date - now.date()).days
+                if days_until_due == 1 and "day_before" in reminders:
+                    reminder_type = "day_before"
+                    body = f"{assignment['title']} is due tomorrow."
+                elif days_until_due == 0 and "due_date" in reminders:
+                    reminder_type = "due_date"
+                    body = f"{assignment['title']} is due today."
+                elif days_until_due < 0 and "overdue_daily" in reminders:
+                    reminder_type = "overdue_daily"
+                    overdue_days = abs(days_until_due)
+                    unit = "day" if overdue_days == 1 else "days"
+                    body = f"{assignment['title']} is {overdue_days} {unit} overdue."
+                else:
+                    continue
+                event_key = (
+                    f"reminder:{assignment['id']}:{assignment['due_date']}:"
+                    f"{reminder_type}:{now.date().isoformat()}"
+                )
+                payload = {
+                    "event": "due_reminder",
+                    "reminderType": reminder_type,
+                    "daysOverdue": max(1, abs(days_until_due)),
+                    "title": assignment["title"],
+                    "className": assignment["class_name"],
+                    "dueDate": assignment["due_date"],
+                    "body": body,
+                    "tag": f"fieldnotes-assignment-{assignment['id']}",
+                    "url": "/",
+                }
+                for endpoint in subscriptions:
+                    enqueue_outbox(connection, "push", endpoint, event_key, payload)
+                if discord_configured and "due_reminder" in discord_events:
+                    enqueue_outbox(connection, "discord", "discord", event_key, payload)
+
+
+def mark_outbox_item(row_id, status, error="", retry_after_seconds=0):
+    next_attempt = (
+        dt.datetime.now(dt.timezone.utc) + dt.timedelta(seconds=retry_after_seconds)
+    ).isoformat(timespec="seconds")
+    with closing(connect_database()) as connection:
+        with connection:
+            connection.execute(
+                """
+                UPDATE notification_outbox
+                SET status = ?, last_error = ?, attempts = attempts + 1,
+                    next_attempt_at = ?
+                WHERE id = ?
+                """,
+                (status, error[:250], next_attempt, row_id),
+            )
+
+
+def mark_outbox_sent(row_id):
+    with closing(connect_database()) as connection:
+        with connection:
+            connection.execute(
+                "UPDATE notification_outbox SET status = 'sent', last_error = '' WHERE id = ?",
+                (row_id,),
+            )
+
+
+def deliver_outbox_item(row):
+    payload = json.loads(row["payload_json"])
+    if row["channel"] == "discord":
+        with closing(connect_database()) as connection:
+            webhook_url = notification_settings_row(connection)["discord_webhook_url"]
+        if not webhook_url:
+            mark_outbox_sent(row["id"])
+            return
+        send_discord_message(webhook_url, discord_message(payload))
+        mark_outbox_sent(row["id"])
+        return
+    if row["channel"] == "push":
+        with closing(connect_database()) as connection:
+            subscription_row = connection.execute(
+                "SELECT subscription_json FROM push_subscriptions WHERE endpoint = ?",
+                (row["target"],),
+            ).fetchone()
+        if subscription_row is None:
+            mark_outbox_sent(row["id"])
+            return
+        send_push_notification(json.loads(subscription_row["subscription_json"]), payload)
+        mark_outbox_sent(row["id"])
+        return
+    raise NotificationDeliveryError("Unknown notification channel.", retryable=False)
+
+
+def dispatch_outbox():
+    with closing(connect_database()) as connection:
+        rows = connection.execute(
+            """
+            SELECT id, channel, target, payload_json, attempts
+            FROM notification_outbox
+            WHERE status = 'pending' AND next_attempt_at <= ?
+            ORDER BY id
+            LIMIT 25
+            """,
+            (utc_now(),),
+        ).fetchall()
+    for row in rows:
+        try:
+            deliver_outbox_item(row)
+        except NotificationDeliveryError as error:
+            if error.expired and row["channel"] == "push":
+                with closing(connect_database()) as connection:
+                    with connection:
+                        connection.execute(
+                            "DELETE FROM push_subscriptions WHERE endpoint = ?",
+                            (row["target"],),
+                        )
+                mark_outbox_sent(row["id"])
+                logging.info("Removed an expired browser push subscription.")
+            elif error.retryable and row["attempts"] < 7:
+                retry_delay = min(3600, 30 * (2 ** row["attempts"]))
+                mark_outbox_item(row["id"], "pending", str(error), retry_delay)
+                logging.warning("Notification delivery will retry in %s seconds: %s", retry_delay, error)
+            else:
+                mark_outbox_item(row["id"], "failed", str(error))
+                logging.error("Notification delivery failed permanently: %s", error)
+        except (json.JSONDecodeError, KeyError, TypeError, ValueError) as error:
+            mark_outbox_item(row["id"], "failed", "Invalid notification data.")
+            logging.error("Invalid notification data in outbox item %s: %s", row["id"], error)
+
+
+def notification_worker():
+    while True:
+        try:
+            enqueue_due_reminders()
+            dispatch_outbox()
+        except (sqlite3.Error, OSError, ZoneInfoNotFoundError):
+            logging.exception("The background notification worker encountered an error.")
+        except Exception:
+            logging.exception("The background notification worker encountered an unexpected error.")
+        time.sleep(60)
+
+
+def save_calendar_event(data, update=False):
+    event = validate_calendar_event(data)
+    if update and not event["id"]:
+        raise ValueError("Event id is required when updating a calendar event.")
+    event_id = event["id"] or uuid.uuid4().hex
+    with closing(connect_database()) as connection:
+        with connection:
+            if connection.execute(
+                "SELECT 1 FROM classes WHERE id = ?", (event["classId"],)
+            ).fetchone() is None:
+                raise ValueError("Choose a class that still exists.")
+            if update:
+                result = connection.execute(
+                    """
+                    UPDATE calendar_events
+                    SET title = ?, class_id = ?, event_type = ?, start_date = ?,
+                        start_time = ?, end_time = ?, recurrence = ?, recurrence_end_date = ?
+                    WHERE id = ?
+                    """,
+                    (
+                        event["title"],
+                        event["classId"],
+                        event["type"],
+                        event["startDate"],
+                        event["startTime"],
+                        event["endTime"],
+                        event["recurrence"],
+                        event["recurrenceEndDate"],
+                        event_id,
+                    ),
+                )
+                if result.rowcount == 0:
+                    raise FileNotFoundError("Calendar event not found.")
+            else:
+                connection.execute(
+                    """
+                    INSERT INTO calendar_events
+                        (id, title, class_id, event_type, start_date, start_time,
+                         end_time, recurrence, recurrence_end_date)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        event_id,
+                        event["title"],
+                        event["classId"],
+                        event["type"],
+                        event["startDate"],
+                        event["startTime"],
+                        event["endTime"],
+                        event["recurrence"],
+                        event["recurrenceEndDate"],
+                    ),
+                )
+    return event_id
+
+
+def delete_calendar_event(event_id):
+    required_text(event_id, "Event id")
+    with closing(connect_database()) as connection:
+        with connection:
+            result = connection.execute("DELETE FROM calendar_events WHERE id = ?", (event_id,))
+    return result.rowcount > 0
 
 
 class FieldnotesHandler(SimpleHTTPRequestHandler):
@@ -306,6 +1080,20 @@ class FieldnotesHandler(SimpleHTTPRequestHandler):
                 logging.exception("Could not read the SQLite workspace.")
                 self.send_json(500, {"error": "Could not read the workspace database."})
             return
+        if path == "/api/calendar/events":
+            query = parse_qs(urlsplit(self.path).query)
+            try:
+                events = list_calendar_events(
+                    query.get("start", [""])[0],
+                    query.get("end", [""])[0],
+                )
+                self.send_json(200, {"events": events})
+            except ValueError as error:
+                self.send_json(400, {"error": str(error)})
+            except sqlite3.Error:
+                logging.exception("Could not read calendar events.")
+                self.send_json(500, {"error": "Could not read calendar events."})
+            return
         if path == "/health":
             body = b"ok\n"
             self.send_response(200)
@@ -318,6 +1106,18 @@ class FieldnotesHandler(SimpleHTTPRequestHandler):
 
     def do_POST(self):
         path = urlsplit(self.path).path
+        if path == "/api/calendar/events":
+            try:
+                event_id = save_calendar_event(
+                    self.read_json_body(MAX_CALENDAR_REQUEST_SIZE)
+                )
+                self.send_json(201, {"id": event_id})
+            except ValueError as error:
+                self.send_json(400, {"error": str(error)})
+            except sqlite3.Error:
+                logging.exception("Could not create calendar event.")
+                self.send_json(500, {"error": "Could not create calendar event."})
+            return
         if path not in ("/api/notes/folders", "/api/notes/files"):
             self.send_error(404)
             return
@@ -348,8 +1148,42 @@ class FieldnotesHandler(SimpleHTTPRequestHandler):
             logging.exception("Could not create a Markdown note or folder.")
             self.send_json(500, {"error": "Could not create the Markdown note or folder."})
 
+    def do_DELETE(self):
+        path = urlsplit(self.path)
+        if path.path == "/api/calendar/events":
+            query = parse_qs(path.query)
+            event_id = query.get("id", [""])[0]
+            try:
+                if not delete_calendar_event(event_id):
+                    self.send_json(404, {"error": "Calendar event not found."})
+                    return
+                self.send_json(200, {"ok": True})
+            except ValueError as error:
+                self.send_json(400, {"error": str(error)})
+            except sqlite3.Error:
+                logging.exception("Could not delete calendar event.")
+                self.send_json(500, {"error": "Could not delete calendar event."})
+            return
+        self.send_error(404)
+
     def do_PUT(self):
-        if urlsplit(self.path).path != "/api/notes/file":
+        path = urlsplit(self.path).path
+        if path == "/api/calendar/events":
+            try:
+                event_id = save_calendar_event(
+                    self.read_json_body(MAX_CALENDAR_REQUEST_SIZE),
+                    update=True,
+                )
+                self.send_json(200, {"id": event_id})
+            except ValueError as error:
+                self.send_json(400, {"error": str(error)})
+            except FileNotFoundError as error:
+                self.send_json(404, {"error": str(error)})
+            except sqlite3.Error:
+                logging.exception("Could not update calendar event.")
+                self.send_json(500, {"error": "Could not update calendar event."})
+            return
+        if path != "/api/notes/file":
             return self._handle_workspace_put()
         query = parse_qs(urlsplit(self.path).query)
         relative_path = query.get("path", [""])[0]
@@ -394,14 +1228,33 @@ class FieldnotesHandler(SimpleHTTPRequestHandler):
         connection = connect_database()
         try:
             with connection:
+                existing_class_ids = {
+                    row["id"] for row in connection.execute("SELECT id FROM classes")
+                }
+                incoming_class_ids = {item["id"] for item in data["classes"]}
                 connection.execute("DELETE FROM assignments")
                 connection.execute("DELETE FROM quizzes")
                 connection.execute("DELETE FROM quiz_classes")
-                connection.execute("DELETE FROM classes")
+                for class_id in existing_class_ids - incoming_class_ids:
+                    connection.execute("DELETE FROM classes WHERE id = ?", (class_id,))
                 connection.executemany(
-                    "INSERT INTO classes (id, name, instructor, details) VALUES (?, ?, ?, ?)",
+                    """
+                    INSERT INTO classes (id, name, instructor, details, color)
+                    VALUES (?, ?, ?, ?, ?)
+                    ON CONFLICT(id) DO UPDATE SET
+                        name = excluded.name,
+                        instructor = excluded.instructor,
+                        details = excluded.details,
+                        color = excluded.color
+                    """,
                     [
-                        (item["id"], item["name"], item.get("instructor", ""), item.get("details", ""))
+                        (
+                            item["id"],
+                            item["name"],
+                            item.get("instructor", ""),
+                            item.get("details", ""),
+                            item.get("color", ""),
+                        )
                         for item in data["classes"]
                     ],
                 )
