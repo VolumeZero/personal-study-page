@@ -13,13 +13,14 @@ const toast = document.querySelector("#toast");
 const titles = { dashboard: "Overview", classes: "My classes", assignments: "Assignments", calendar: "Calendar", quizzes: "Quiz lab", notes: "Notes", settings: "Settings", "quiz-run": "Quiz lab", "quiz-results": "Quiz results" };
 let page = "dashboard";
 let activeTheme = "network";
-let workspace = { classes: [], assignments: [], quizzes: [], quizClasses: {} };
+let workspace = { classes: [], assignments: [], quizzes: [], quizClasses: {}, bestQuizResults: {} };
 let calendarDate = new Date();
 let calendarEvents = [];
 let calendarRequestId = 0;
 let quizLibrary = [];
 let quizClassFilter = "all";
 let activeQuiz = null;
+let viewingBestResult = false;
 let quizIndex = 0;
 let quizAnswers = [];
 let notesIndex = { folders: [], files: [] };
@@ -71,6 +72,10 @@ async function readServerWorkspace() {
   if (typeof data.quizClasses !== "object" || Array.isArray(data.quizClasses)) {
     throw new Error("The server returned quiz class assignments in an unexpected format.");
   }
+  data.bestQuizResults ??= {};
+  if (typeof data.bestQuizResults !== "object" || Array.isArray(data.bestQuizResults)) {
+    throw new Error("The server returned saved quiz results in an unexpected format.");
+  }
   return data;
 }
 
@@ -81,6 +86,7 @@ function readLegacyWorkspace() {
     const data = JSON.parse(saved);
     if (data && Array.isArray(data.classes) && Array.isArray(data.assignments) && Array.isArray(data.quizzes)) {
       data.quizClasses ??= {};
+      data.bestQuizResults ??= {};
       return data;
     }
     throw new Error("Saved browser workspace has an unexpected format.");
@@ -103,7 +109,8 @@ async function loadWorkspace() {
       classes: [{ id: "ict-networking", name: "ICT / Networking", instructor: "", details: "Cabling, networking & infrastructure", color: CLASS_COLORS[0] }],
       assignments: [],
       quizzes: [],
-      quizClasses: {}
+      quizClasses: {},
+      bestQuizResults: {}
     };
     normalizeClassColors();
     if (!await saveWorkspace()) throw new Error("The initial workspace could not be saved to the server.");
@@ -687,9 +694,13 @@ function renderQuizzes() {
   });
   const cards = filteredQuizzes.map((quiz) => {
     const assignedClass = workspace.quizClasses[quiz.id] ?? "";
+    const bestResult = workspace.bestQuizResults[quiz.id];
     const badgeLabel = workspace.classes.find((item) => item.id === assignedClass)?.name || quiz.category || "Practice quiz";
     const classOptions = workspace.classes.map((item) => `<option value="${escapeHtml(item.id)}" ${assignedClass === item.id ? "selected" : ""}>${escapeHtml(item.name)}</option>`).join("");
-    return `<article class="quiz-card"><div class="quiz-tag">${escapeHtml(badgeLabel)}</div><h3>${escapeHtml(quiz.title)}</h3><p>${escapeHtml(quiz.description || "A quick practice session to help it stick.")}</p><div class="quiz-meta"><span>${quiz.questions.length} QUESTIONS</span><span>·</span><span>SELF-PACED</span></div><div class="quiz-assignment"><label>Class<select data-quiz-class="${escapeHtml(quiz.id)}"><option value="">Unassigned</option>${classOptions}</select></label></div><div class="quiz-card-actions"><button class="button button-primary button-small" data-start-quiz="${escapeHtml(quiz.id)}">Start practice <span>↗</span></button><button class="button button-danger button-small" data-delete-quiz="${escapeHtml(quiz.id)}" aria-label="Delete ${escapeHtml(quiz.title)}">Delete</button></div>${quiz.answerKeyNote ? `<div class="quiz-warning">${escapeHtml(quiz.answerKeyNote)}</div>` : ""}</article>`;
+    const bestResultButton = bestResult
+      ? `<button class="button button-quiet button-small quiz-best-result-button" data-view-best-result="${escapeHtml(quiz.id)}">View best · ${bestResult.correct}/${bestResult.total}</button>`
+      : "";
+    return `<article class="quiz-card"><div class="quiz-tag">${escapeHtml(badgeLabel)}</div><h3>${escapeHtml(quiz.title)}</h3><p>${escapeHtml(quiz.description || "A quick practice session to help it stick.")}</p><div class="quiz-meta"><span>${quiz.questions.length} QUESTIONS</span><span>·</span><span>SELF-PACED</span></div><div class="quiz-assignment"><label>Class<select data-quiz-class="${escapeHtml(quiz.id)}"><option value="">Unassigned</option>${classOptions}</select></label></div><div class="quiz-card-actions"><button class="button button-primary button-small" data-start-quiz="${escapeHtml(quiz.id)}">Start practice <span>↗</span></button><button class="button button-danger button-small" data-delete-quiz="${escapeHtml(quiz.id)}" aria-label="Delete ${escapeHtml(quiz.title)}">Delete</button></div><div class="quiz-card-secondary-actions"><button class="button button-quiet button-small" data-export-quiz="${escapeHtml(quiz.id)}">↓ Export JSON</button>${bestResultButton}</div>${quiz.answerKeyNote ? `<div class="quiz-warning">${escapeHtml(quiz.answerKeyNote)}</div>` : ""}</article>`;
   }).join("");
   const filteredClass = workspace.classes.find((item) => item.id === quizClassFilter);
   const filteredClassQuizzes = filteredClass
@@ -701,7 +712,7 @@ function renderQuizzes() {
   const emptyMessage = quizLibrary.length
     ? "No quizzes match this class category."
     : "No quizzes available. Import a quiz JSON file below.";
-  const actions = `<div class="quiz-page-actions"><button class="button button-quiet" type="button" data-quiz-help>How to create & add a quiz</button><button class="button button-quiet" data-export-quiz>↓ Export quiz JSON</button></div>`;
+  const actions = `<div class="quiz-page-actions"><button class="button button-quiet" type="button" data-quiz-help>How to create & add a quiz</button></div>`;
   app.innerHTML = `${pageHeading("PRACTICE MAKES IT STICK", "Quiz lab.", "Low-pressure practice to help the ideas click.", actions)}
     <div class="quiz-filter-bar"><label>Class category<select id="quiz-class-filter">${filterOptions}</select></label>${bulkDeleteButton}</div>
     <div class="quiz-grid">${cards || `<div class="section-card empty-state">${emptyMessage}</div>`}</div>
@@ -755,7 +766,10 @@ async function deleteQuizzes(quizIds, confirmation, title = "Delete quizzes?") {
   const ids = new Set(quizIds);
   if (!ids.size || !await confirmAction(title, confirmation, "Delete")) return;
   workspace.quizzes = workspace.quizzes.filter((quiz) => !ids.has(quiz.id));
-  for (const id of ids) delete workspace.quizClasses[id];
+  for (const id of ids) {
+    delete workspace.quizClasses[id];
+    delete workspace.bestQuizResults[id];
+  }
   if (!await persistWorkspace()) return;
   quizLibrary = workspace.quizzes.filter(validateQuiz);
   renderQuizzes();
@@ -829,22 +843,65 @@ function scoreSummary() {
   return { correct, waiting, graded, total: activeQuiz.questions.length };
 }
 
-function renderQuizResults() {
+async function saveBestQuizResult() {
   const score = scoreSummary();
+  const existing = workspace.bestQuizResults[activeQuiz.id];
+  const isBetter = !existing
+    || score.correct * existing.total > existing.correct * score.total
+    || (score.correct * existing.total === existing.correct * score.total && score.graded > existing.graded);
+  if (!isBetter) return false;
+  workspace.bestQuizResults[activeQuiz.id] = {
+    correct: score.correct,
+    graded: score.graded,
+    waiting: score.waiting,
+    total: score.total,
+    completedAt: new Date().toISOString(),
+    answers: quizAnswers.map((answer) => ({
+      value: answer?.value ?? "",
+      manualCorrect: answer?.manualCorrect ?? null
+    }))
+  };
+  if (!await persistWorkspace()) return false;
+  return true;
+}
+
+function viewBestQuizResult(quizId) {
+  const quiz = quizLibrary.find((item) => item.id === quizId);
+  const result = workspace.bestQuizResults[quizId];
+  if (!quiz || !result) {
+    showToast("There is no saved result for this quiz.");
+    return;
+  }
+  activeQuiz = quiz;
+  quizAnswers = result.answers.map((answer) => ({ ...answer }));
+  viewingBestResult = true;
+  setPage("quiz-results");
+}
+
+function renderQuizResults() {
+  const bestResult = viewingBestResult ? workspace.bestQuizResults[activeQuiz.id] : null;
+  const score = bestResult ?? scoreSummary();
+  const resultAnswers = bestResult?.answers ?? quizAnswers;
   const resultRows = activeQuiz.questions.map((question, index) => {
-    const response = quizAnswers[index];
+    const response = resultAnswers[index];
     const answer = response?.value ?? "";
     const correct = question.manualReview ? response?.manualCorrect : isCorrect(question, answer);
     const status = correct == null ? "pending" : correct ? "correct" : "incorrect";
     const statusText = correct == null ? "SELF-REVIEW NEEDED" : correct ? "CORRECT" : "REVIEW THIS ONE";
     const key = Array.isArray(question.answer) ? question.answer.join(" / ") : question.answer;
-    return `<article class="result-row"><h3>${index + 1}. ${escapeHtml(question.text)}</h3><p class="result-answer"><strong>Your answer:</strong> ${escapeHtml(answer || "No answer")}</p>${question.manualReview ? `<p class="result-answer"><strong>Study prompt:</strong> ${escapeHtml(question.reviewPrompt || "Check your course notes for the expected answer.")}</p><div class="manual-actions"><button class="${response?.manualCorrect === true ? "selected" : ""}" data-manual-grade="${index}" data-grade="true">I got it right</button><button class="${response?.manualCorrect === false ? "selected" : ""}" data-manual-grade="${index}" data-grade="false">I need to review</button></div>` : `<p class="result-answer"><strong>Answer:</strong> ${escapeHtml(key || "Check your notes")}</p>`}${question.explanation ? `<p class="result-answer">${escapeHtml(question.explanation)}</p>` : ""}<span class="result-feedback ${status}">${statusText}</span></article>`;
+    const manualActions = viewingBestResult ? "" : `<div class="manual-actions"><button class="${response?.manualCorrect === true ? "selected" : ""}" data-manual-grade="${index}" data-grade="true">I got it right</button><button class="${response?.manualCorrect === false ? "selected" : ""}" data-manual-grade="${index}" data-grade="false">I need to review</button></div>`;
+    return `<article class="result-row"><h3>${index + 1}. ${escapeHtml(question.text)}</h3><p class="result-answer"><strong>Your answer:</strong> ${escapeHtml(answer || "No answer")}</p>${question.manualReview ? `<p class="result-answer"><strong>Study prompt:</strong> ${escapeHtml(question.reviewPrompt || "Check your course notes for the expected answer.")}</p>${manualActions}` : `<p class="result-answer"><strong>Answer:</strong> ${escapeHtml(key || "Check your notes")}</p>`}${question.explanation ? `<p class="result-answer">${escapeHtml(question.explanation)}</p>` : ""}<span class="result-feedback ${status}">${statusText}</span></article>`;
   }).join("");
   const scoreText = score.waiting ? `${score.correct} correct so far · ${score.waiting} need self-review` : `${score.correct} of ${score.total} correct`;
-  app.innerHTML = `${pageHeading("NICE WORK SHOWING UP", "Your results.", "Review what you know and use the tricky bits to guide your next study session.", `<button class="button button-quiet" data-view="quizzes">Back to quiz lab</button>`)}
+  const resultDate = bestResult ? new Date(bestResult.completedAt).toLocaleString() : "";
+  const heading = viewingBestResult ? "Your best result." : "Your results.";
+  const description = viewingBestResult
+    ? `Best saved result${resultDate ? ` · completed ${escapeHtml(resultDate)}` : ""}.`
+    : "Review what you know and use the tricky bits to guide your next study session.";
+  app.innerHTML = `${pageHeading("NICE WORK SHOWING UP", heading, description, `<button class="button button-quiet" data-view="quizzes">Back to quiz lab</button>`)}
     <section class="result-summary"><h2>${scoreText}</h2><p>${score.graded} of ${score.total} questions graded. Take a moment with the self-review questions below.</p></section>
     <section class="section-card">${resultRows}</section>
-    <div style="margin-top:16px"><button class="button button-primary" data-restart-quiz>Try again <span>↗</span></button></div>`;
+    <div style="margin-top:16px"><button class="button button-primary" data-restart-quiz>Practice again <span>↗</span></button></div>`;
 }
 
 function openClassDialog(item) {
@@ -973,15 +1030,16 @@ function startQuiz(quizId) {
     showToast("That quiz could not be found.");
     return;
   }
+  viewingBestResult = false;
   quizIndex = 0;
   quizAnswers = activeQuiz.questions.map(() => ({ value: "", manualCorrect: null }));
   setPage("quiz-run");
 }
 
-function downloadQuiz() {
-  const quiz = quizLibrary[0];
+function downloadQuiz(quizId) {
+  const quiz = quizLibrary.find((item) => item.id === quizId);
   if (!quiz) {
-    showToast("There is no quiz available to export.");
+    showToast("That quiz could not be found.");
     return;
   }
   const blob = new Blob([`${JSON.stringify(quiz, null, 2)}\n`], { type: "application/json" });
@@ -1109,7 +1167,10 @@ document.addEventListener("click", async (event) => {
     workspace.assignments = workspace.assignments.filter((assignment) => assignment.classId !== item.id);
     workspace.quizzes = workspace.quizzes.filter((quiz) => !quizIds.has(quiz.id));
     for (const [quizId, classId] of Object.entries(workspace.quizClasses)) {
-      if (classId === item.id) delete workspace.quizClasses[quizId];
+      if (classId === item.id) {
+        delete workspace.quizClasses[quizId];
+        delete workspace.bestQuizResults[quizId];
+      }
     }
     if (quizClassFilter === item.id) quizClassFilter = "all";
     if (!await persistWorkspace()) return;
@@ -1139,6 +1200,10 @@ document.addEventListener("click", async (event) => {
     }
     return;
   }
+  if (target.dataset.viewBestResult) {
+    viewBestQuizResult(target.dataset.viewBestResult);
+    return;
+  }
   if (target.hasAttribute("data-add-assignment")) openAssignmentDialog();
   if (target.hasAttribute("data-close-dialog")) target.closest("dialog").close();
   if (target.dataset.toggleAssignment) {
@@ -1156,7 +1221,7 @@ document.addEventListener("click", async (event) => {
     showToast("Assignment removed.");
   }
   if (target.dataset.startQuiz) startQuiz(target.dataset.startQuiz);
-  if (target.hasAttribute("data-export-quiz")) downloadQuiz();
+  if (target.dataset.exportQuiz) downloadQuiz(target.dataset.exportQuiz);
   if (target.hasAttribute("data-quiz-prev") && quizIndex > 0) {
     collectCurrentAnswer();
     quizIndex -= 1;
@@ -1169,10 +1234,13 @@ document.addEventListener("click", async (event) => {
       renderQuizQuestion();
     } else {
       setPage("quiz-results");
+      await saveBestQuizResult();
+      renderQuizResults();
     }
   }
   if (target.dataset.manualGrade !== undefined) {
     quizAnswers[Number(target.dataset.manualGrade)].manualCorrect = target.dataset.grade === "true";
+    await saveBestQuizResult();
     renderQuizResults();
   }
   if (target.hasAttribute("data-restart-quiz")) startQuiz(activeQuiz.id);

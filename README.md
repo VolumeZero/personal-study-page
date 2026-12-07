@@ -26,10 +26,11 @@ docker compose down
 - Assign each class a color so its events are easy to tell apart.
 - Practice the built-in cabling safety quiz, which is stored in SQLite.
 - Import other quizzes as JSON, assign them to a class on import, and change that class later.
+- Best quiz results are saved in SQLite and can be reviewed from each quiz card after completing a practice run.
 - Filter quizzes by class, delete individual quizzes, or delete all quizzes assigned to a class.
 - Deleting a class also removes its assignments, calendar events, and assigned quizzes.
 - The overview features a stable daily quiz pick from the quiz library.
-- Export the built-in quiz as JSON.
+- Export any quiz as an individual JSON file from its quiz card.
 - Choose a color palette in Settings; the preference is saved in your browser.
 - Write and preview Markdown notes in folders, stored as ordinary `.md` files.
 - Classes, assignments, and imported quizzes are stored in SQLite in the project’s

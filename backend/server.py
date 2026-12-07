@@ -322,6 +322,10 @@ def initialize_database():
                 name TEXT PRIMARY KEY,
                 value TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS quiz_best_results (
+                quiz_id TEXT PRIMARY KEY,
+                data TEXT NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS calendar_events (
                 id TEXT PRIMARY KEY,
                 title TEXT NOT NULL,
@@ -396,7 +400,17 @@ def read_workspace():
             row["quiz_id"]: row["class_id"]
             for row in connection.execute("SELECT quiz_id, class_id FROM quiz_classes WHERE class_id IS NOT NULL")
         }
-    return {"classes": classes, "assignments": assignments, "quizzes": quizzes, "quizClasses": quiz_classes}
+        best_quiz_results = {
+            row["quiz_id"]: json.loads(row["data"])
+            for row in connection.execute("SELECT quiz_id, data FROM quiz_best_results")
+        }
+    return {
+        "classes": classes,
+        "assignments": assignments,
+        "quizzes": quizzes,
+        "quizClasses": quiz_classes,
+        "bestQuizResults": best_quiz_results,
+    }
 
 
 def required_text(value, field, allow_empty=False):
@@ -418,6 +432,9 @@ def validate_workspace(data):
     quiz_classes = data.get("quizClasses", {})
     if not isinstance(quiz_classes, dict):
         raise ValueError("quizClasses must be an object.")
+    best_quiz_results = data.get("bestQuizResults", {})
+    if not isinstance(best_quiz_results, dict):
+        raise ValueError("bestQuizResults must be an object.")
     class_ids = set()
     assignment_ids = set()
     quiz_ids = set()
@@ -470,6 +487,35 @@ def validate_workspace(data):
         required_text(class_id, "Quiz class assignment classId")
         if class_id not in class_ids:
             raise ValueError("Each quiz class assignment must refer to an existing class.")
+
+    for quiz_id, result in best_quiz_results.items():
+        required_text(quiz_id, "Best result quiz id")
+        if quiz_id not in quiz_ids:
+            raise ValueError("Each best result must refer to an existing quiz.")
+        if not isinstance(result, dict):
+            raise ValueError("Each best quiz result must be an object.")
+        for field in ("correct", "graded", "total", "waiting"):
+            if type(result.get(field)) is not int or result[field] < 0:
+                raise ValueError(f"Best quiz result {field} must be a non-negative integer.")
+        if result["total"] != len(next(quiz for quiz in quizzes if quiz["id"] == quiz_id)["questions"]):
+            raise ValueError("Best quiz result total must match its quiz question count.")
+        if (
+            result["correct"] > result["graded"]
+            or result["graded"] > result["total"]
+            or result["waiting"] + result["graded"] != result["total"]
+        ):
+            raise ValueError("Best quiz result scores are inconsistent.")
+        required_text(result.get("completedAt"), "Best quiz result completion time")
+        answers = result.get("answers")
+        if not isinstance(answers, list) or len(answers) != result["total"]:
+            raise ValueError("Best quiz result answers must match the quiz question count.")
+        for answer in answers:
+            if not isinstance(answer, dict):
+                raise ValueError("Each saved quiz answer must be an object.")
+            required_text(answer.get("value"), "Saved quiz answer", allow_empty=True)
+            manual_correct = answer.get("manualCorrect")
+            if manual_correct is not None and type(manual_correct) is not bool:
+                raise ValueError("Saved manual review grade must be true, false, or null.")
 
 
 def validate_discord_webhook_url(value):
@@ -1276,6 +1322,7 @@ class FieldnotesHandler(SimpleHTTPRequestHandler):
                 connection.execute("DELETE FROM assignments")
                 connection.execute("DELETE FROM quizzes")
                 connection.execute("DELETE FROM quiz_classes")
+                connection.execute("DELETE FROM quiz_best_results")
                 for class_id in existing_class_ids - incoming_class_ids:
                     connection.execute("DELETE FROM classes WHERE id = ?", (class_id,))
                 connection.executemany(
@@ -1313,6 +1360,13 @@ class FieldnotesHandler(SimpleHTTPRequestHandler):
                 connection.executemany(
                     "INSERT INTO quizzes (id, data) VALUES (?, ?)",
                     [(item["id"], json.dumps(item, ensure_ascii=False)) for item in data["quizzes"]],
+                )
+                connection.executemany(
+                    "INSERT INTO quiz_best_results (quiz_id, data) VALUES (?, ?)",
+                    [
+                        (quiz_id, json.dumps(result, ensure_ascii=False))
+                        for quiz_id, result in data.get("bestQuizResults", {}).items()
+                    ],
                 )
         except sqlite3.Error:
             logging.exception("Could not save the SQLite workspace.")
