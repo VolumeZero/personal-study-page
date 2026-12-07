@@ -21,6 +21,7 @@ docker compose down
 
 - Add, edit, and organize classes.
 - Track assignments, due dates, and completion.
+- View assignments grouped by class in the Assignments tab.
 - View assignment due dates and class events in a month calendar.
 - Add timed lectures, labs, exams, and other events; set events to repeat weekly.
 - Assign each class a color so its events are easy to tell apart.

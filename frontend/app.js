@@ -756,10 +756,35 @@ function renderClasses() {
 }
 
 function renderAssignments() {
-  const rows = sortedAssignments().map((item) => `<div class="assignment-page-row"><button class="check-button ${item.done ? "done" : ""}" data-toggle-assignment="${escapeHtml(item.id)}" aria-label="${item.done ? "Mark incomplete" : "Mark complete"}">${item.done ? "✓" : ""}</button><div class="assignment-info"><div class="assignment-title ${item.done ? "done-text" : ""}">${escapeHtml(item.title)}</div><div class="assignment-meta">${escapeHtml(className(item.classId))}</div></div><span class="due-pill">${escapeHtml(formatDueDate(item.dueDate))}</span><div class="row-actions"><button class="icon-button" data-delete-assignment="${escapeHtml(item.id)}" aria-label="Delete ${escapeHtml(item.title)}">×</button></div></div>`).join("");
+  const assignments = sortedAssignments();
+  const renderAssignmentRow = (item) => `<div class="assignment-page-row"><button class="check-button ${item.done ? "done" : ""}" data-toggle-assignment="${escapeHtml(item.id)}" aria-label="${item.done ? "Mark incomplete" : "Mark complete"}">${item.done ? "✓" : ""}</button><div class="assignment-info"><div class="assignment-title ${item.done ? "done-text" : ""}">${escapeHtml(item.title)}</div></div><span class="due-pill">${escapeHtml(formatDueDate(item.dueDate))}</span><div class="row-actions"><button class="icon-button" data-delete-assignment="${escapeHtml(item.id)}" aria-label="Delete ${escapeHtml(item.title)}">×</button></div></div>`;
+  const groups = workspace.classes.flatMap((item, index) => {
+    const classAssignments = assignments.filter((assignment) => assignment.classId === item.id);
+    if (!classAssignments.length) return [];
+    const rows = classAssignments.map(renderAssignmentRow).join("");
+    const count = classAssignments.length;
+    return [`<section class="assignment-class-group">
+      <header class="assignment-class-heading">
+        <span class="class-swatch" style="--course-color:${classColor(item, index)}"></span>
+        <div class="assignment-class-heading-copy"><h2>${escapeHtml(item.name)}</h2><span class="assignment-class-count">${count} ${count === 1 ? "assignment" : "assignments"}</span></div>
+      </header>
+      <div class="assignment-class-rows">${rows || `<p class="assignment-class-empty">No assignments for this class yet.</p>`}</div>
+    </section>`];
+  });
+  const knownClassIds = new Set(workspace.classes.map((item) => item.id));
+  const ungroupedAssignments = assignments.filter((item) => !knownClassIds.has(item.classId));
+  if (ungroupedAssignments.length) {
+    groups.push(`<section class="assignment-class-group">
+      <header class="assignment-class-heading"><div class="assignment-class-heading-copy"><h2>Other assignments</h2><span class="assignment-class-count">${ungroupedAssignments.length} ${ungroupedAssignments.length === 1 ? "assignment" : "assignments"}</span></div></header>
+      <div class="assignment-class-rows">${ungroupedAssignments.map(renderAssignmentRow).join("")}</div>
+    </section>`);
+  }
   const action = workspace.classes.length ? `<button class="button button-primary" data-add-assignment>＋ Add an assignment</button>` : "";
+  const emptyMessage = workspace.classes.length
+    ? "No assignments yet. Add one to organize it under a class."
+    : "No assignments yet. Add a class first, then add your upcoming work here.";
   app.innerHTML = `${pageHeading("THE LITTLE THINGS ADD UP", "Assignments.", "Keep due dates in sight and check things off as you go.", action)}
-    <div class="assignment-page-list">${rows || `<div class="empty-state" style="padding:24px">No assignments yet. Add a class first, then add your upcoming work here.</div>`}</div>`;
+    <div class="assignment-page-list">${groups.join("") || `<div class="section-card empty-state assignment-empty-state">${emptyMessage}</div>`}</div>`;
 }
 
 function renderQuizzes() {
@@ -1502,10 +1527,13 @@ document.addEventListener("click", async (event) => {
     }
   }
   if (target.dataset.deleteAssignment) {
+    const assignment = workspace.assignments.find((item) => item.id === target.dataset.deleteAssignment);
+    if (!assignment || !await confirmAction("Delete assignment?", `Delete "${assignment.title}"? This cannot be undone.`, "Delete assignment")) return;
     workspace.assignments = workspace.assignments.filter((item) => item.id !== target.dataset.deleteAssignment);
     if (!await persistWorkspace()) return;
     render();
     showToast("Assignment removed.");
+    return;
   }
   if (target.dataset.startQuiz) startQuiz(target.dataset.startQuiz);
   if (target.dataset.exportQuiz) downloadQuiz(target.dataset.exportQuiz);

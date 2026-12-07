@@ -197,9 +197,16 @@ h1 { margin-bottom: 8px; font-size: clamp(29px, 3.2vw, 39px); line-height: 1.2; 
 .course-card-bottom { display: flex; justify-content: space-between; align-items: center; margin-top: 24px; padding-top: 12px; border-top: 1px solid #293548; color: var(--muted); font-size: 10px; }
 .icon-button { display: inline-grid; place-items: center; width: 30px; height: 30px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--muted); cursor: pointer; font-size: 18px; }
 .icon-button:hover { border-color: #3a475a; color: var(--ink); background: #1e2b3d; }
-.assignment-page-list { overflow: hidden; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
+.assignment-page-list { display: grid; gap: 12px; }
+.assignment-class-group { overflow: hidden; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
+.assignment-class-heading { display: flex; align-items: center; gap: 11px; padding: 12px 17px; border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--base-deep) 36%, var(--panel)); }
+.assignment-class-heading .class-swatch { flex: 0 0 4px; width: 4px; height: 25px; }
+.assignment-class-heading-copy { display: flex; min-width: 0; align-items: baseline; gap: 9px; flex-wrap: wrap; }
+.assignment-class-heading h2 { margin: 0; font-size: 13px; letter-spacing: -.02em; }
+.assignment-class-count { color: var(--muted); font: 10px var(--mono); }
 .assignment-page-row { display: flex; align-items: center; gap: 13px; padding: 14px 18px; border-bottom: 1px solid #293548; }
 .assignment-page-row:last-child { border-bottom: 0; }
+.assignment-empty-state { padding: 20px; }
 .assignment-page-row .assignment-info { flex: 1; }
 .assignment-page-row .assignment-title { font-size: 13px; }
 .assignment-page-row .assignment-meta { font-size: 11px; }
