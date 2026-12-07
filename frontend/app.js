@@ -1,5 +1,6 @@
 const LEGACY_STORAGE_KEY = "fieldnotes-workspace-v1";
 const THEME_STORAGE_KEY = "fieldnotes-theme";
+const PAUSED_QUIZZES_STORAGE_KEY = "fieldnotes-paused-quizzes";
 const CLASS_COLORS = ["#85e0c1", "#a7c8ff", "#f1c987", "#ff9a94", "#c0a2f5", "#9ed5db"];
 const THEME_PALETTES = [
   { id: "network", name: "Network", description: "Mint accents on deep navy." },
@@ -784,10 +785,6 @@ function getDailyFeaturedQuiz() {
 function renderDashboard() {
   const pending = workspace.assignments.filter((item) => !item.done).length;
   const featuredQuiz = getDailyFeaturedQuiz();
-  const featuredClassId = featuredQuiz ? workspace.quizClasses[featuredQuiz.id] : "";
-  const featuredClassName = workspace.classes.find((item) => item.id === featuredClassId)?.name
-    || featuredQuiz?.category
-    || "ICT / NETWORKING";
   const featuredAction = featuredQuiz
     ? `<button class="button button-primary button-small" data-start-quiz="${escapeHtml(featuredQuiz.id)}">Practice today's quiz <span>↗</span></button>`
     : `<button class="button button-primary button-small" data-view="quizzes">Browse quizzes <span>↗</span></button>`;
@@ -803,7 +800,7 @@ function renderDashboard() {
     <div class="eyebrow">MONDAY, YOUR WAY</div>
     <div class="page-heading"><div><h1>Your study space.</h1><p>Keep classes tidy, track what’s due, and make time to practice.</p></div><button class="button button-primary" data-view="quizzes">Go to quiz lab <span>↗</span></button></div>
     <div class="welcome-grid">
-      <section class="hero-card"><div class="hero-copy"><div class="eyebrow">${escapeHtml(featuredClassName)}</div><h2>Make connections.<br>Know your stuff.</h2><p>A little practice today goes a long way in the field.</p>${featuredAction}</div><div class="hero-art" aria-hidden="true"><i class="hero-link link-a"></i><i class="hero-link link-b"></i><i class="hero-link link-c"></i><i class="hero-link link-d"></i><i class="hero-node node-a"></i><i class="hero-node node-b"></i><i class="hero-node node-c"></i><i class="hero-node node-d"></i><span class="hero-core">RJ</span></div></section>
+      <section class="hero-card"><div class="hero-copy"><div class="eyebrow">QUIZ LAB</div><h2>Make connections.<br>Know your stuff.</h2><p>A little practice today goes a long way in the field.</p>${featuredAction}</div><div class="hero-art" aria-hidden="true"><i class="hero-link link-a"></i><i class="hero-link link-b"></i><i class="hero-link link-c"></i><i class="hero-link link-d"></i><i class="hero-node node-a"></i><i class="hero-node node-b"></i><i class="hero-node node-c"></i><i class="hero-node node-d"></i><span class="hero-core">RJ</span></div></section>
       <section class="stats-card"><div class="stats-top"><span class="stats-label">Your class load</span><span class="stats-mark">⌁</span></div><div class="stats-number">${workspace.classes.length.toString().padStart(2, "0")}</div><div class="stats-detail">${workspace.classes.length === 1 ? "class in your workspace" : "classes in your workspace"}</div><div class="stats-rule"></div><div class="stats-secondary"><span>Open assignments</span><strong>${pending.toString().padStart(2, "0")}</strong></div></section>
     </div>
     <div class="dashboard-lower">
@@ -876,6 +873,58 @@ function renderAssignments() {
     <div class="assignment-page-list">${groups.join("") || `<div class="section-card empty-state assignment-empty-state">${emptyMessage}</div>`}</div>`;
 }
 
+function quizFingerprint(quiz) {
+  const serialized = JSON.stringify(quiz);
+  let hash = 2166136261;
+  for (let index = 0; index < serialized.length; index += 1) {
+    hash ^= serialized.charCodeAt(index);
+    hash = Math.imul(hash, 16777619);
+  }
+  return (hash >>> 0).toString(16);
+}
+
+function readPausedQuizRuns() {
+  try {
+    const saved = localStorage.getItem(PAUSED_QUIZZES_STORAGE_KEY);
+    const runs = saved ? JSON.parse(saved) : {};
+    if (!runs || typeof runs !== "object" || Array.isArray(runs)) {
+      throw new Error("Saved quiz progress has an unexpected format.");
+    }
+    return runs;
+  } catch (error) {
+    console.error("Could not read paused quiz progress.", error);
+    return {};
+  }
+}
+
+function getPausedQuizProgress(quiz) {
+  const progress = readPausedQuizRuns()[quiz.id];
+  if (!progress || progress.fingerprint !== quizFingerprint(quiz)
+    || !Number.isInteger(progress.index) || progress.index < 0 || progress.index >= quiz.questions.length
+    || !Array.isArray(progress.answers) || progress.answers.length !== quiz.questions.length) {
+    return null;
+  }
+  return progress;
+}
+
+function writePausedQuizProgress(quizId, progress) {
+  const runs = readPausedQuizRuns();
+  if (progress) runs[quizId] = progress;
+  else delete runs[quizId];
+  try {
+    localStorage.setItem(PAUSED_QUIZZES_STORAGE_KEY, JSON.stringify(runs));
+    return true;
+  } catch (error) {
+    console.error("Could not save paused quiz progress.", error);
+    showToast("Quiz progress could not be saved in this browser.");
+    return false;
+  }
+}
+
+function clearPausedQuizProgress(quizId) {
+  return writePausedQuizProgress(quizId, null);
+}
+
 function renderQuizzes() {
   if (quizClassFilter !== "all" && quizClassFilter !== "unassigned"
     && !workspace.classes.some((item) => item.id === quizClassFilter)) {
@@ -895,12 +944,16 @@ function renderQuizzes() {
   const cards = filteredQuizzes.map((quiz) => {
     const assignedClass = workspace.quizClasses[quiz.id] ?? "";
     const bestResult = workspace.bestQuizResults[quiz.id];
+    const pausedProgress = getPausedQuizProgress(quiz);
     const badgeLabel = workspace.classes.find((item) => item.id === assignedClass)?.name || quiz.category || "Practice quiz";
     const classOptions = workspace.classes.map((item) => `<option value="${escapeHtml(item.id)}" ${assignedClass === item.id ? "selected" : ""}>${escapeHtml(item.name)}</option>`).join("");
     const bestResultButton = bestResult
       ? `<button class="button button-quiet button-small quiz-best-result-button" data-view-best-result="${escapeHtml(quiz.id)}">View best · ${bestResult.correct}/${bestResult.total}</button>`
       : "";
-    return `<article class="quiz-card"><div class="quiz-tag">${escapeHtml(badgeLabel)}</div><h3>${escapeHtml(quiz.title)}</h3><p>${escapeHtml(quiz.description || "A quick practice session to help it stick.")}</p><div class="quiz-meta"><span>${quiz.questions.length} QUESTIONS</span><span>·</span><span>SELF-PACED</span></div><div class="quiz-assignment"><label>Class<select data-quiz-class="${escapeHtml(quiz.id)}"><option value="">Unassigned</option>${classOptions}</select></label></div><div class="quiz-card-actions"><button class="button button-primary button-small" data-start-quiz="${escapeHtml(quiz.id)}">Start practice <span>↗</span></button><button class="button button-quiet button-small" data-edit-quiz="${escapeHtml(quiz.id)}">Edit</button><button class="button button-danger button-small" data-delete-quiz="${escapeHtml(quiz.id)}" aria-label="Delete ${escapeHtml(quiz.title)}">Delete</button></div><div class="quiz-card-secondary-actions"><button class="button button-quiet button-small" data-export-quiz="${escapeHtml(quiz.id)}">↓ Export JSON</button>${bestResultButton}</div>${quiz.answerKeyNote ? `<div class="quiz-warning">${escapeHtml(quiz.answerKeyNote)}</div>` : ""}</article>`;
+    const practiceActions = pausedProgress
+      ? `<button class="button button-primary button-small quiz-resume-button" data-resume-quiz="${escapeHtml(quiz.id)}">Resume quiz <span>↗</span></button><button class="button button-quiet button-small" data-start-quiz="${escapeHtml(quiz.id)}">Start over</button>`
+      : `<button class="button button-primary button-small" data-start-quiz="${escapeHtml(quiz.id)}">Start practice <span>↗</span></button>`;
+    return `<article class="quiz-card"><div class="quiz-tag">${escapeHtml(badgeLabel)}</div><h3>${escapeHtml(quiz.title)}</h3><p>${escapeHtml(quiz.description || "A quick practice session to help it stick.")}</p><div class="quiz-meta"><span>${quiz.questions.length} QUESTIONS</span><span>·</span><span>SELF-PACED</span></div><div class="quiz-assignment"><label>Class<select data-quiz-class="${escapeHtml(quiz.id)}"><option value="">Unassigned</option>${classOptions}</select></label></div><div class="quiz-card-actions">${practiceActions}<button class="button button-quiet button-small" data-edit-quiz="${escapeHtml(quiz.id)}">Edit</button></div><div class="quiz-card-secondary-actions"><button class="button button-quiet button-small" data-export-quiz="${escapeHtml(quiz.id)}">↓ Export JSON</button>${bestResultButton}<button class="button button-danger button-small" data-delete-quiz="${escapeHtml(quiz.id)}" aria-label="Delete ${escapeHtml(quiz.title)}">Delete</button></div>${quiz.answerKeyNote ? `<div class="quiz-warning">${escapeHtml(quiz.answerKeyNote)}</div>` : ""}</article>`;
   }).join("");
   const filteredClass = workspace.classes.find((item) => item.id === quizClassFilter);
   const filteredClassQuizzes = filteredClass
@@ -1067,6 +1120,7 @@ async function saveQuizEdits(form) {
   workspace.quizzes[quizIndexInWorkspace] = updatedQuiz;
   delete workspace.bestQuizResults[editingQuizId];
   if (!await persistWorkspace()) return;
+  clearPausedQuizProgress(editingQuizId);
   quizLibrary[quizIndexInLibrary] = updatedQuiz;
   form.closest("dialog").close();
   editingQuizId = "";
@@ -1124,6 +1178,7 @@ async function deleteQuizzes(quizIds, confirmation, title = "Delete quizzes?") {
   for (const id of ids) {
     delete workspace.quizClasses[id];
     delete workspace.bestQuizResults[id];
+    clearPausedQuizProgress(id);
   }
   if (!await persistWorkspace()) return;
   quizLibrary = workspace.quizzes.filter(validateQuiz);
@@ -1176,7 +1231,7 @@ function renderQuizQuestion() {
     : `<textarea class="answer-input" name="answer" placeholder="Write what you remember…">${escapeHtml(value)}</textarea>`;
   const percent = Math.round(((quizIndex + 1) / activeQuiz.questions.length) * 100);
   app.innerHTML = `${pageHeading("TAKE A BREATH · YOU’VE GOT THIS", escapeHtml(activeQuiz.title), escapeHtml(activeQuiz.description || "Take your time. You can move back and forth through the questions."))}
-    <section class="quiz-run-card"><div class="quiz-run-top"><span>QUESTION ${quizIndex + 1} OF ${activeQuiz.questions.length}</span><span>${percent}%</span></div><div class="progress-track"><div class="progress-fill" style="width:${percent}%"></div></div><h2 class="question-prompt">${escapeHtml(question.text)}</h2>${body}<div class="quiz-nav"><button class="button button-quiet" data-quiz-prev ${quizIndex === 0 ? "disabled" : ""}>← Previous</button><button class="button button-primary" data-quiz-next>${quizIndex === activeQuiz.questions.length - 1 ? "See my results" : "Next question"} <span>→</span></button></div></section>`;
+    <section class="quiz-run-card"><div class="quiz-run-top"><span>QUESTION ${quizIndex + 1} OF ${activeQuiz.questions.length}</span><span>${percent}%</span></div><div class="progress-track"><div class="progress-fill" style="width:${percent}%"></div></div><h2 class="question-prompt">${escapeHtml(question.text)}</h2>${body}<div class="quiz-nav"><button class="button button-quiet" data-pause-quiz>Save &amp; exit</button><div class="quiz-nav-steps"><button class="button button-quiet" data-quiz-prev ${quizIndex === 0 ? "disabled" : ""}>← Previous</button><button class="button button-primary" data-quiz-next>${quizIndex === activeQuiz.questions.length - 1 ? "See my results" : "Next question"} <span>→</span></button></div></div></section>`;
 }
 
 function normalizeAnswer(value) {
@@ -1393,10 +1448,51 @@ function startQuiz(quizId) {
     showToast("That quiz could not be found.");
     return;
   }
+  clearPausedQuizProgress(quizId);
   viewingBestResult = false;
   quizIndex = 0;
   quizAnswers = activeQuiz.questions.map(() => ({ value: "", manualCorrect: null }));
   setPage("quiz-run");
+}
+
+function resumeQuiz(quizId) {
+  const quiz = quizLibrary.find((item) => item.id === quizId);
+  if (!quiz) {
+    showToast("That quiz could not be found.");
+    return;
+  }
+  const progress = getPausedQuizProgress(quiz);
+  if (!progress) {
+    clearPausedQuizProgress(quizId);
+    showToast("That saved quiz progress is no longer available.");
+    renderQuizzes();
+    return;
+  }
+  activeQuiz = quiz;
+  viewingBestResult = false;
+  quizIndex = progress.index;
+  quizAnswers = progress.answers.map((answer) => ({
+    value: typeof answer?.value === "string" ? answer.value : "",
+    manualCorrect: typeof answer?.manualCorrect === "boolean" ? answer.manualCorrect : null
+  }));
+  setPage("quiz-run");
+}
+
+function pauseQuiz() {
+  if (!activeQuiz) return;
+  collectCurrentAnswer();
+  const saved = writePausedQuizProgress(activeQuiz.id, {
+    fingerprint: quizFingerprint(activeQuiz),
+    index: quizIndex,
+    answers: quizAnswers.map((answer) => ({
+      value: answer?.value ?? "",
+      manualCorrect: answer?.manualCorrect ?? null
+    })),
+    savedAt: new Date().toISOString()
+  });
+  if (!saved) return;
+  setPage("quizzes");
+  showToast("Quiz progress saved. You can resume it from Quiz Lab.");
 }
 
 function downloadQuiz(quizId) {
@@ -1641,8 +1737,16 @@ document.addEventListener("click", async (event) => {
     showToast("Assignment removed.");
     return;
   }
+  if (target.dataset.resumeQuiz) {
+    resumeQuiz(target.dataset.resumeQuiz);
+    return;
+  }
   if (target.dataset.startQuiz) startQuiz(target.dataset.startQuiz);
   if (target.dataset.exportQuiz) downloadQuiz(target.dataset.exportQuiz);
+  if (target.hasAttribute("data-pause-quiz")) {
+    pauseQuiz();
+    return;
+  }
   if (target.hasAttribute("data-quiz-prev") && quizIndex > 0) {
     collectCurrentAnswer();
     quizIndex -= 1;
@@ -1654,6 +1758,7 @@ document.addEventListener("click", async (event) => {
       quizIndex += 1;
       renderQuizQuestion();
     } else {
+      clearPausedQuizProgress(activeQuiz.id);
       setPage("quiz-results");
       await saveBestQuizResult();
       renderQuizResults();

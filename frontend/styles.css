@@ -382,6 +382,7 @@ h1 { margin-bottom: 8px; font-size: clamp(29px, 3.2vw, 39px); line-height: 1.2; 
 .quiz-assignment select, .import-controls select { width: 100%; min-width: 0; padding: 8px 9px; border: 1px solid #34445a; border-radius: 6px; background: #111b2b; color: var(--ink); font-size: 11px; }
 .quiz-card-actions { display: flex; align-items: center; gap: 8px; }
 .quiz-card-actions .button-primary { flex: 1; }
+.quiz-resume-button { white-space: nowrap; }
 .quiz-card-secondary-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 .quiz-best-result-button { display: flex; width: fit-content; padding: 9px 12px; }
 .quiz-warning { margin: 16px 0 0; padding: 11px 12px; border: 1px solid #514738; border-radius: 7px; background: #29271f; color: #d6c39e; font-size: 11px; line-height: 1.6; }
@@ -513,6 +514,7 @@ h1 { margin-bottom: 8px; font-size: clamp(29px, 3.2vw, 39px); line-height: 1.2; 
 .answer-input { width: 100%; min-height: 94px; resize: vertical; padding: 12px; border: 1px solid #34445a; border-radius: 7px; background: #111b2b; color: var(--ink); }
 .answer-input::placeholder { color: #6e7c91; }
 .quiz-nav { display: flex; justify-content: space-between; gap: 10px; margin-top: 22px; padding-top: 17px; border-top: 1px solid #2a3749; }
+.quiz-nav-steps { display: flex; gap: 8px; }
 .result-summary { margin-bottom: 16px; padding: 19px; border: 1px solid #345047; border-radius: 9px; background: #172d31; }
 .result-summary h2 { margin: 0 0 5px; font-size: 20px; }
 .result-summary p { margin: 0; color: #afc0c6; font-size: 12px; }
