@@ -34,8 +34,8 @@ docker compose down
 - Deleting a class also removes its assignments, calendar events, and assigned quizzes.
 - The overview features a stable daily quiz pick from the quiz library.
 - Export any quiz as an individual JSON file from its quiz card.
-- Choose a color palette in Settings; the preference is saved in your browser.
-- Write and preview Markdown notes in folders, stored as ordinary `.md` files.
+- Choose from 15 color palettes in Settings; the preference is saved in your browser.
+- Write and preview Markdown notes in folders, stored as ordinary `.md` files. Paste images into a note, resize them by dragging their corners, and keep the image files stored with the notes.
 - Browse and jump between note headings with the desktop outline panel.
 - Classes, assignments, and imported quizzes are stored in SQLite in the project’s
   mounted `data/` directory.

@@ -6,7 +6,17 @@ const THEME_PALETTES = [
   { id: "ocean", name: "Ocean", description: "Cool blue accents and midnight blue surfaces." },
   { id: "forest", name: "Forest", description: "Soft green accents and deep evergreen surfaces." },
   { id: "violet", name: "Violet", description: "Lavender accents and dark plum surfaces." },
-  { id: "amber", name: "Amber", description: "Warm gold accents and charcoal brown surfaces." }
+  { id: "amber", name: "Amber", description: "Warm gold accents and charcoal brown surfaces." },
+  { id: "arctic", name: "Arctic", description: "Glacier blue accents on crisp midnight tones." },
+  { id: "cobalt", name: "Cobalt", description: "Bright electric blue on deep blue-gray." },
+  { id: "crimson", name: "Crimson", description: "Clear red accents on dark burgundy." },
+  { id: "cyberpunk", name: "Cyberpunk", description: "Neon pink highlights on dark violet." },
+  { id: "ember", name: "Ember", description: "Burnished orange on warm charcoal." },
+  { id: "lavender", name: "Lavender", description: "Soft lilac accents on dusky indigo." },
+  { id: "monochrome", name: "Monochrome", description: "Quiet silver accents and neutral graphite." },
+  { id: "rose", name: "Rose", description: "Blush pink accents on deep rosewood." },
+  { id: "solarized", name: "Solarized", description: "Golden highlights over blue-green slate." },
+  { id: "terminal", name: "Terminal", description: "Bright phosphor green on near-black forest." }
 ];
 const app = document.querySelector("#app");
 const toast = document.querySelector("#toast");
@@ -29,6 +39,7 @@ let currentNoteFolder = "";
 let activeNotePath = "";
 let activeNoteContent = "";
 let noteEditor = null;
+let noteImageUploadPromise = Promise.resolve();
 let noteBrowserVisible = true;
 let noteIsDirty = false;
 let noteSaveTimer;
@@ -395,6 +406,7 @@ function renderNotesWorkspace() {
               <button class="note-toolbar-button" type="button" data-note-command="orderedList" aria-label="Numbered list">1. List</button>
               <button class="note-toolbar-button" type="button" data-note-command="blockquote" aria-label="Blockquote">Quote</button>
               <button class="note-toolbar-button" type="button" data-note-command="code" aria-label="Inline code">Code</button>
+              <span class="note-paste-hint">Paste with Ctrl+V · drag image corners to resize</span>
               <button class="text-button" data-refresh-notes>↻ Refresh</button>
               <button class="text-button" data-save-note>Save</button>
               <span class="note-save-status" id="note-save-status" role="status">Saved</span>
@@ -418,7 +430,7 @@ function renderNotesWorkspace() {
       renderNoteOutline();
       clearTimeout(noteSaveTimer);
       noteSaveTimer = setTimeout(() => void saveActiveNote(), 700);
-    });
+    }, queueNoteImagePaste);
     renderNoteOutline();
   }
 }
@@ -658,7 +670,47 @@ async function openNote(path) {
   }
 }
 
+function queueNoteImagePaste(files, error) {
+  if (error) {
+    console.error("Could not read a pasted image from the clipboard.", error);
+    showToast(error.message);
+    return;
+  }
+  const editor = noteEditor;
+  const path = activeNotePath;
+  if (!editor || !path) return;
+  noteImageUploadPromise = noteImageUploadPromise.then(() => insertPastedImages(files, editor, path));
+}
+
+async function insertPastedImages(files, editor, path) {
+  try {
+    const images = [];
+    for (const file of files) {
+      const response = await fetch(`/api/notes/images?path=${encodeURIComponent(path)}`, {
+        method: "POST",
+        headers: { "Content-Type": file.type },
+        body: file
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || `Image upload failed with status ${response.status}.`);
+      if (typeof data.src !== "string") throw new Error("The server returned an invalid image reference.");
+      images.push({ type: "image", attrs: { src: data.src, alt: "Pasted image" } });
+    }
+    if (editor !== noteEditor || activeNotePath !== path || editor.isDestroyed) {
+      throw new Error("The note changed before its images could be inserted.");
+    }
+    if (!editor.chain().focus().insertContent(images).run()) {
+      throw new Error("The editor could not insert the pasted images.");
+    }
+    showToast(`${images.length} ${images.length === 1 ? "image" : "images"} added to the note.`);
+  } catch (error) {
+    console.error("Could not paste images into the note.", error);
+    showToast(error.message);
+  }
+}
+
 async function saveActiveNote() {
+  await noteImageUploadPromise;
   clearTimeout(noteSaveTimer);
   if (!activeNotePath || !noteIsDirty) return true;
   if (noteSavePromise) {

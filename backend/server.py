@@ -1,6 +1,7 @@
 import base64
 import binascii
 import datetime as dt
+import hashlib
 import json
 import logging
 import os
@@ -14,7 +15,7 @@ from contextlib import closing
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.error import HTTPError, URLError
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -30,8 +31,22 @@ VAPID_PRIVATE_KEY_PATH = Path(
 VAPID_SUBJECT = os.environ.get("VAPID_SUBJECT", "mailto:fieldnotes@example.com")
 MAX_REQUEST_SIZE = 5 * 1024 * 1024
 MAX_NOTE_REQUEST_SIZE = 2 * 1024 * 1024
+MAX_NOTE_IMAGE_SIZE = 20 * 1024 * 1024
 MAX_SEARCH_QUERY_LENGTH = 200
 MAX_CALENDAR_REQUEST_SIZE = 32 * 1024
+NOTE_IMAGE_DIRECTORY = ".fieldnotes-images"
+NOTE_IMAGE_TYPES = {
+    "image/png": (".png", b"\x89PNG\r\n\x1a\n"),
+    "image/jpeg": (".jpg", b"\xff\xd8\xff"),
+    "image/gif": (".gif", b"GIF8"),
+    "image/webp": (".webp", b"RIFF"),
+    "image/bmp": (".bmp", b"BM"),
+}
+NOTE_IMAGE_EXTENSIONS = {
+    extension: content_type
+    for content_type, (extension, _) in NOTE_IMAGE_TYPES.items()
+}
+NOTE_IMAGE_NAME = re.compile(r"^[a-f0-9]{32}\.(?:png|jpg|gif|webp)$")
 CLASS_COLORS = ("#85e0c1", "#a7c8ff", "#f1c987", "#ff9a94", "#c0a2f5", "#9ed5db")
 EVENT_TYPES = {"lecture", "lab", "exam", "other"}
 REMINDER_TYPES = {"day_before", "due_date", "overdue_daily"}
@@ -59,6 +74,8 @@ def notes_path(relative_path, allow_root=False):
     parts = relative_path.split("/")
     if not relative_path or any(part in ("", ".", "..") for part in parts):
         raise ValueError("Invalid notes path.")
+    if NOTE_IMAGE_DIRECTORY in parts:
+        raise ValueError("Invalid notes path.")
     target = NOTES_ROOT.joinpath(*parts)
     if not target.resolve().is_relative_to(NOTES_ROOT):
         raise ValueError("Invalid notes path.")
@@ -78,13 +95,37 @@ def class_notes_folder_name(class_name):
     return folder_name
 
 
+def note_image_directory(relative_path):
+    note = notes_path(relative_path)
+    if note.suffix.lower() != ".md" or not note.is_file():
+        raise FileNotFoundError("Markdown note not found.")
+    image_root = note.parent / NOTE_IMAGE_DIRECTORY
+    note_images = image_root / hashlib.sha256(relative_path.encode("utf-8")).hexdigest()
+    if image_root.is_symlink() or note_images.is_symlink():
+        raise ValueError("Symbolic links are not supported in the notes folder.")
+    if not note_images.resolve().is_relative_to(NOTES_ROOT):
+        raise ValueError("Invalid notes path.")
+    return note_images
+
+
+def valid_note_image(content_type, image_data):
+    image_type = NOTE_IMAGE_TYPES.get(content_type)
+    if not image_type:
+        return False
+    _, signature = image_type
+    if content_type == "image/webp":
+        return len(image_data) >= 12 and image_data[:4] == signature and image_data[8:12] == b"WEBP"
+    return image_data.startswith(signature)
+
+
 def list_notes():
     folders = []
     files = []
     for current, directory_names, file_names in os.walk(NOTES_ROOT, followlinks=False):
         current_path = Path(current)
         directory_names[:] = sorted(
-            name for name in directory_names if not (current_path / name).is_symlink()
+            name for name in directory_names
+            if name != NOTE_IMAGE_DIRECTORY and not (current_path / name).is_symlink()
         )
         for name in directory_names:
             folders.append((current_path / name).relative_to(NOTES_ROOT).as_posix())
@@ -121,7 +162,8 @@ def search_notes(query, folder):
     for current, directory_names, file_names in os.walk(scope, followlinks=False, onerror=raise_walk_error):
         current_path = Path(current)
         directory_names[:] = sorted(
-            name for name in directory_names if not (current_path / name).is_symlink()
+            name for name in directory_names
+            if name != NOTE_IMAGE_DIRECTORY and not (current_path / name).is_symlink()
         )
         for name in file_names:
             path = current_path / name
@@ -1164,6 +1206,32 @@ class FieldnotesHandler(SimpleHTTPRequestHandler):
                 logging.exception("Could not list Markdown notes.")
                 self.send_json(500, {"error": "Could not list Markdown notes."})
             return
+        if path == "/api/notes/images":
+            query = parse_qs(urlsplit(self.path).query)
+            relative_path = query.get("path", [""])[0]
+            image_name = query.get("name", [""])[0]
+            try:
+                if not NOTE_IMAGE_NAME.fullmatch(image_name):
+                    raise ValueError("Invalid note image name.")
+                image = note_image_directory(relative_path) / image_name
+                if image.is_symlink():
+                    raise ValueError("Symbolic links are not supported in the notes folder.")
+                body = image.read_bytes()
+                self.send_response(200)
+                self.send_header("Content-Type", NOTE_IMAGE_EXTENSIONS[image.suffix])
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.end_headers()
+                self.wfile.write(body)
+            except ValueError as error:
+                self.send_json(400, {"error": str(error)})
+            except FileNotFoundError as error:
+                self.send_json(404, {"error": str(error)})
+            except OSError:
+                logging.exception("Could not read a note image.")
+                self.send_json(500, {"error": "Could not read the note image."})
+            return
         if path == "/api/notes/search":
             query = parse_qs(urlsplit(self.path).query)
             search_term = query.get("q", [""])[0].strip()
@@ -1241,6 +1309,45 @@ class FieldnotesHandler(SimpleHTTPRequestHandler):
 
     def do_POST(self):
         path = urlsplit(self.path).path
+        if path == "/api/notes/images":
+            query = parse_qs(urlsplit(self.path).query)
+            relative_path = query.get("path", [""])[0]
+            try:
+                note = notes_path(relative_path)
+                if note.suffix.lower() != ".md" or not note.is_file():
+                    self.send_json(404, {"error": "Markdown note not found."})
+                    return
+                try:
+                    content_length = int(self.headers.get("Content-Length", "0"))
+                except ValueError as error:
+                    raise ValueError("Invalid Content-Length.") from error
+                if content_length <= 0 or content_length > MAX_NOTE_IMAGE_SIZE:
+                    raise ValueError(f"Images must be between 1 byte and {MAX_NOTE_IMAGE_SIZE} bytes.")
+                image_data = self.rfile.read(content_length)
+                if len(image_data) != content_length:
+                    raise ValueError("The uploaded image was incomplete.")
+                content_type = self.headers.get("Content-Type", "").partition(";")[0].strip().lower()
+                image_type = NOTE_IMAGE_TYPES.get(content_type)
+                if not image_type or not valid_note_image(content_type, image_data):
+                    raise ValueError("Paste a PNG, JPEG, GIF, or WebP image.")
+                image_directory = note_image_directory(relative_path)
+                image_directory.mkdir(parents=True, exist_ok=True)
+                if image_directory.is_symlink() or not image_directory.resolve().is_relative_to(NOTES_ROOT):
+                    raise ValueError("Invalid notes path.")
+                extension, _ = image_type
+                image_name = f"{uuid.uuid4().hex}{extension}"
+                with (image_directory / image_name).open("xb") as image_file:
+                    image_file.write(image_data)
+                source = f"/api/notes/images?{urlencode({'path': relative_path, 'name': image_name})}"
+                self.send_json(201, {"src": source})
+            except ValueError as error:
+                self.send_json(400, {"error": str(error)})
+            except FileNotFoundError as error:
+                self.send_json(404, {"error": str(error)})
+            except OSError:
+                logging.exception("Could not save a note image.")
+                self.send_json(500, {"error": "Could not save the note image."})
+            return
         if path == "/api/calendar/events":
             try:
                 event_id = save_calendar_event(
@@ -1307,6 +1414,9 @@ class FieldnotesHandler(SimpleHTTPRequestHandler):
                     if target.suffix.lower() != ".md" or not target.is_file():
                         self.send_json(404, {"error": "Markdown note not found."})
                         return
+                    image_directory = note_image_directory(relative_path)
+                    if image_directory.exists():
+                        shutil.rmtree(image_directory)
                     target.unlink()
                 else:
                     if not target.is_dir():
