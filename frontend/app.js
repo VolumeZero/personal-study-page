@@ -1,8 +1,17 @@
 const LEGACY_STORAGE_KEY = "fieldnotes-workspace-v1";
+const THEME_STORAGE_KEY = "fieldnotes-theme";
+const THEME_PALETTES = [
+  { id: "network", name: "Network", description: "Mint accents on deep navy." },
+  { id: "ocean", name: "Ocean", description: "Cool blue accents and midnight blue surfaces." },
+  { id: "forest", name: "Forest", description: "Soft green accents and deep evergreen surfaces." },
+  { id: "violet", name: "Violet", description: "Lavender accents and dark plum surfaces." },
+  { id: "amber", name: "Amber", description: "Warm gold accents and charcoal brown surfaces." }
+];
 const app = document.querySelector("#app");
 const toast = document.querySelector("#toast");
-const titles = { dashboard: "Overview", classes: "My classes", assignments: "Assignments", quizzes: "Quiz lab", notes: "Notes", "quiz-run": "Quiz lab", "quiz-results": "Quiz results" };
+const titles = { dashboard: "Overview", classes: "My classes", assignments: "Assignments", quizzes: "Quiz lab", notes: "Notes", settings: "Settings", "quiz-run": "Quiz lab", "quiz-results": "Quiz results" };
 let page = "dashboard";
+let activeTheme = "network";
 let workspace = { classes: [], assignments: [], quizzes: [], quizClasses: {} };
 let quizLibrary = [];
 let activeQuiz = null;
@@ -24,6 +33,14 @@ let noteSearchLoading = false;
 let noteSearchTimer;
 let noteSearchRequestId = 0;
 let toastTimer;
+
+try {
+  const savedTheme = localStorage.getItem(THEME_STORAGE_KEY);
+  if (THEME_PALETTES.some((theme) => theme.id === savedTheme)) activeTheme = savedTheme;
+} catch (error) {
+  console.warn("Could not load the saved theme preference.", error);
+}
+document.documentElement.dataset.theme = activeTheme;
 
 async function readServerWorkspace() {
   const response = await fetch("/api/state");
@@ -173,6 +190,7 @@ function render() {
   else if (page === "assignments") renderAssignments();
   else if (page === "quizzes") renderQuizzes();
   else if (page === "notes") void renderNotes();
+  else if (page === "settings") renderSettings();
   else if (page === "quiz-run") renderQuizQuestion();
   else if (page === "quiz-results") renderQuizResults();
 }
@@ -553,6 +571,38 @@ function renderQuizzes() {
     <div class="import-panel"><div><strong>Bring in another quiz</strong>Choose which class this quiz belongs to. You can change this later.</div><div class="import-controls"><label>Assign to class<select id="quiz-import-class"><option value="">Unassigned</option>${importClassOptions}</select></label><label class="button button-quiet button-small" for="quiz-file">Choose JSON file <span>↗</span></label><input id="quiz-file" class="file-input" type="file" accept=".json,application/json"></div></div>`;
 }
 
+function applyTheme(themeId) {
+  const theme = THEME_PALETTES.find((option) => option.id === themeId);
+  if (!theme) throw new Error("That color palette is not available.");
+  activeTheme = theme.id;
+  document.documentElement.dataset.theme = theme.id;
+  try {
+    localStorage.setItem(THEME_STORAGE_KEY, theme.id);
+    return true;
+  } catch (error) {
+    console.error("Could not save the theme preference.", error);
+    return false;
+  }
+}
+
+function renderSettings() {
+  const themeOptions = THEME_PALETTES.map((theme) => `
+    <button class="theme-choice" type="button" data-theme-option="${theme.id}" aria-pressed="${activeTheme === theme.id}">
+      <span class="theme-preview" aria-hidden="true">
+        <span class="theme-preview-sidebar"></span>
+        <span class="theme-preview-content"><i></i><i></i></span>
+        <span class="theme-preview-accent"></span>
+      </span>
+      <span class="theme-choice-copy"><strong>${theme.name}</strong><small>${theme.description}</small></span>
+      <span class="theme-choice-selected">${activeTheme === theme.id ? "Selected" : ""}</span>
+    </button>`).join("");
+  app.innerHTML = `${pageHeading("MAKE IT YOURS", "Settings.", "Choose the colors that feel right for your study space.")}
+    <section class="section-card theme-settings-card">
+      <div class="theme-settings-heading"><div><h2>Theme colors</h2><p>Your choice is saved in this browser and applies across Fieldnotes.</p></div></div>
+      <div class="theme-options" role="group" aria-label="Color palettes">${themeOptions}</div>
+    </section>`;
+}
+
 function renderQuizQuestion() {
   const question = activeQuiz.questions[quizIndex];
   if (!question) {
@@ -711,6 +761,17 @@ document.addEventListener("click", async (event) => {
   if (target.dataset.openNote) await openNote(target.dataset.openNote);
   if (target.dataset.noteCommand) runNoteCommand(target.dataset.noteCommand);
   if (target.hasAttribute("data-save-note")) await saveActiveNote();
+  if (target.dataset.themeOption) {
+    const theme = THEME_PALETTES.find((option) => option.id === target.dataset.themeOption);
+    if (!theme) {
+      console.error("An unavailable theme palette was selected.");
+      return;
+    }
+    const saved = applyTheme(theme.id);
+    renderSettings();
+    showToast(saved ? `${theme.name} theme applied.` : "Theme applied, but could not be saved in this browser.");
+    return;
+  }
   if (target.hasAttribute("data-refresh-notes")) {
     if (await saveActiveNote()) {
       try {
