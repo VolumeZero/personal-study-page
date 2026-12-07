@@ -50,6 +50,10 @@ NOTE_IMAGE_NAME = re.compile(r"^[a-f0-9]{32}\.(?:png|jpg|gif|webp)$")
 CLASS_COLORS = ("#85e0c1", "#a7c8ff", "#f1c987", "#ff9a94", "#c0a2f5", "#9ed5db")
 EVENT_TYPES = {"lecture", "lab", "exam", "other"}
 REMINDER_TYPES = {"day_before", "due_date", "overdue_daily"}
+THEME_IDS = {
+    "network", "ocean", "forest", "violet", "amber", "arctic", "cobalt", "crimson",
+    "cyberpunk", "ember", "lavender", "monochrome", "rose", "solarized", "terminal",
+}
 DISCORD_EVENTS = {
     "due_reminder",
     "assignment_created",
@@ -379,6 +383,14 @@ def initialize_database():
                 quiz_id TEXT PRIMARY KEY,
                 data TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS quiz_drafts (
+                id TEXT PRIMARY KEY,
+                data TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS paused_quiz_runs (
+                quiz_id TEXT PRIMARY KEY,
+                data TEXT NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS calendar_events (
                 id TEXT PRIMARY KEY,
                 title TEXT NOT NULL,
@@ -430,6 +442,13 @@ def initialize_database():
                     "INSERT INTO app_metadata (name, value) VALUES (?, ?)",
                     ("default_cabling_quiz_seeded", "1"),
                 )
+        with connection:
+            connection.execute(
+                "INSERT OR IGNORE INTO app_metadata (name, value) VALUES ('theme', 'network')"
+            )
+            connection.execute(
+                "INSERT OR IGNORE INTO app_metadata (name, value) VALUES ('browser_storage_migrated', '0')"
+            )
 
 
 def read_workspace():
@@ -471,12 +490,30 @@ def read_workspace():
             row["quiz_id"]: json.loads(row["data"])
             for row in connection.execute("SELECT quiz_id, data FROM quiz_best_results")
         }
+        quiz_drafts = [
+            json.loads(row["data"])
+            for row in connection.execute("SELECT data FROM quiz_drafts ORDER BY rowid")
+        ]
+        paused_quiz_runs = {
+            row["quiz_id"]: json.loads(row["data"])
+            for row in connection.execute("SELECT quiz_id, data FROM paused_quiz_runs")
+        }
+        metadata = {
+            row["name"]: row["value"]
+            for row in connection.execute(
+                "SELECT name, value FROM app_metadata WHERE name IN ('theme', 'browser_storage_migrated')"
+            )
+        }
     return {
         "classes": classes,
         "assignments": assignments,
         "quizzes": quizzes,
         "quizClasses": quiz_classes,
         "bestQuizResults": best_quiz_results,
+        "quizDrafts": quiz_drafts,
+        "pausedQuizRuns": paused_quiz_runs,
+        "theme": metadata.get("theme", "network"),
+        "browserStorageMigrated": metadata.get("browser_storage_migrated") == "1",
     }
 
 
@@ -502,6 +539,18 @@ def validate_workspace(data):
     best_quiz_results = data.get("bestQuizResults", {})
     if not isinstance(best_quiz_results, dict):
         raise ValueError("bestQuizResults must be an object.")
+    quiz_drafts = data.get("quizDrafts", [])
+    paused_quiz_runs = data.get("pausedQuizRuns", {})
+    theme = data.get("theme", "network")
+    browser_storage_migrated = data.get("browserStorageMigrated", False)
+    if not isinstance(quiz_drafts, list):
+        raise ValueError("quizDrafts must be an array.")
+    if not isinstance(paused_quiz_runs, dict):
+        raise ValueError("pausedQuizRuns must be an object.")
+    if not isinstance(theme, str) or theme not in THEME_IDS:
+        raise ValueError("The selected theme is not available.")
+    if type(browser_storage_migrated) is not bool:
+        raise ValueError("browserStorageMigrated must be true or false.")
     class_ids = set()
     class_names = set()
     class_folder_names = set()
@@ -565,6 +614,11 @@ def validate_workspace(data):
             raise ValueError("Each quiz must be an object.")
         quiz_id = required_text(item.get("id"), "Quiz id")
         required_text(item.get("title"), "Quiz title")
+        answer_key_note = required_text(
+            item.get("answerKeyNote", ""), "Quiz AI footnote", allow_empty=True
+        )
+        if len(answer_key_note) > 2000:
+            raise ValueError("Quiz AI footnotes are limited to 2,000 characters.")
         if not isinstance(item.get("questions"), list) or not item["questions"]:
             raise ValueError("Each quiz must contain a non-empty questions array.")
         if quiz_id in quiz_ids:
@@ -606,6 +660,73 @@ def validate_workspace(data):
             manual_correct = answer.get("manualCorrect")
             if manual_correct is not None and type(manual_correct) is not bool:
                 raise ValueError("Saved manual review grade must be true, false, or null.")
+
+    draft_ids = set()
+    for draft in quiz_drafts:
+        if not isinstance(draft, dict):
+            raise ValueError("Each quiz draft must be an object.")
+        draft_id = required_text(draft.get("id"), "Quiz draft id")
+        required_text(draft.get("title", ""), "Quiz draft title", allow_empty=True)
+        required_text(draft.get("description", ""), "Quiz draft description", allow_empty=True)
+        answer_key_note = required_text(
+            draft.get("answerKeyNote", ""), "Quiz draft AI footnote", allow_empty=True
+        )
+        if len(answer_key_note) > 2000:
+            raise ValueError("Quiz draft AI footnotes are limited to 2,000 characters.")
+        required_text(draft.get("savedAt", ""), "Quiz draft save time", allow_empty=True)
+        questions = draft.get("questions")
+        if not isinstance(questions, list):
+            raise ValueError("Each quiz draft must contain a questions array.")
+        if draft_id in draft_ids or draft_id in quiz_ids:
+            raise ValueError("Quiz draft ids must be unique and separate from saved quiz ids.")
+        draft_ids.add(draft_id)
+        for question in questions:
+            if not isinstance(question, dict):
+                raise ValueError("Each draft question must be an object.")
+            if question.get("type") not in {"multiple-choice", "boolean", "short-answer"}:
+                raise ValueError("Draft question type is not available.")
+            required_text(question.get("text", ""), "Draft question text", allow_empty=True)
+            required_text(question.get("explanation", ""), "Draft question explanation", allow_empty=True)
+            required_text(question.get("reviewPrompt", ""), "Draft question review prompt", allow_empty=True)
+            options = question.get("options", [])
+            if not isinstance(options, list) or any(not isinstance(option, str) for option in options):
+                raise ValueError("Draft question options must be an array of strings.")
+            answer = question.get("answer", "")
+            if not isinstance(answer, str) and not (
+                isinstance(answer, list) and all(isinstance(item, str) for item in answer)
+            ):
+                raise ValueError("Draft question answers must be strings or an array of strings.")
+            if "manualReview" in question and type(question["manualReview"]) is not bool:
+                raise ValueError("Draft question manualReview must be true or false.")
+        json.dumps(draft, ensure_ascii=False)
+
+    quizzes_by_id = {quiz["id"]: quiz for quiz in quizzes}
+    for quiz_id, progress in paused_quiz_runs.items():
+        required_text(quiz_id, "Paused quiz id")
+        if quiz_id not in quizzes_by_id:
+            raise ValueError("Each paused quiz run must refer to an existing quiz.")
+        if not isinstance(progress, dict):
+            raise ValueError("Each paused quiz run must be an object.")
+        required_text(progress.get("fingerprint"), "Paused quiz fingerprint")
+        required_text(progress.get("savedAt"), "Paused quiz save time")
+        questions = quizzes_by_id[quiz_id]["questions"]
+        if (
+            type(progress.get("index")) is not int
+            or progress["index"] < 0
+            or progress["index"] >= len(questions)
+        ):
+            raise ValueError("Paused quiz question index is invalid.")
+        answers = progress.get("answers")
+        if not isinstance(answers, list) or len(answers) != len(questions):
+            raise ValueError("Paused quiz answers must match the quiz question count.")
+        for answer in answers:
+            if not isinstance(answer, dict):
+                raise ValueError("Each paused quiz answer must be an object.")
+            required_text(answer.get("value"), "Paused quiz answer", allow_empty=True)
+            manual_correct = answer.get("manualCorrect")
+            if manual_correct is not None and type(manual_correct) is not bool:
+                raise ValueError("Paused manual review grade must be true, false, or null.")
+        json.dumps(progress, ensure_ascii=False)
 
 
 def validate_discord_webhook_url(value):
@@ -1578,6 +1699,35 @@ class FieldnotesHandler(SimpleHTTPRequestHandler):
                     [
                         (quiz_id, json.dumps(result, ensure_ascii=False))
                         for quiz_id, result in data.get("bestQuizResults", {}).items()
+                    ],
+                )
+                connection.execute("DELETE FROM quiz_drafts")
+                connection.executemany(
+                    "INSERT INTO quiz_drafts (id, data) VALUES (?, ?)",
+                    [
+                        (draft["id"], json.dumps(draft, ensure_ascii=False))
+                        for draft in data.get("quizDrafts", [])
+                    ],
+                )
+                connection.execute("DELETE FROM paused_quiz_runs")
+                connection.executemany(
+                    "INSERT INTO paused_quiz_runs (quiz_id, data) VALUES (?, ?)",
+                    [
+                        (quiz_id, json.dumps(progress, ensure_ascii=False))
+                        for quiz_id, progress in data.get("pausedQuizRuns", {}).items()
+                    ],
+                )
+                connection.executemany(
+                    """
+                    INSERT INTO app_metadata (name, value) VALUES (?, ?)
+                    ON CONFLICT(name) DO UPDATE SET value = excluded.value
+                    """,
+                    [
+                        ("theme", data.get("theme", "network")),
+                        (
+                            "browser_storage_migrated",
+                            "1" if data.get("browserStorageMigrated", False) else "0",
+                        ),
                     ],
                 )
         except FileExistsError:

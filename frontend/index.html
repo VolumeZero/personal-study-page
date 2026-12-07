@@ -10,9 +10,9 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/styles.css?v=6">
+    <link rel="stylesheet" href="/styles.css?v=8">
     <script src="/notes-editor.bundle.js?v=3" defer></script>
-    <script src="/app.js?v=9" defer></script>
+    <script src="/app.js?v=12" defer></script>
   </head>
   <body>
     <div class="app-shell">
@@ -104,17 +104,19 @@
     <dialog id="quiz-edit-dialog" class="form-dialog quiz-edit-dialog">
       <form id="quiz-edit-form">
         <div class="dialog-heading">
-          <div><span class="eyebrow">QUIZ EDITOR</span><h2>Edit quiz</h2></div>
+          <div><span class="eyebrow">QUIZ EDITOR</span><h2 id="quiz-editor-title">Edit quiz</h2></div>
           <button type="button" class="icon-button" data-close-dialog aria-label="Close">×</button>
         </div>
         <label>Quiz title<input name="title" required maxlength="120"></label>
         <label>Description <span class="optional">(optional)</span><textarea name="description" rows="2" maxlength="500"></textarea></label>
+        <label>AI footnote <span class="optional">(optional)</span><textarea name="answerKeyNote" rows="2" maxlength="2000" placeholder="Add context about AI-generated or inferred answers"></textarea></label>
         <div id="quiz-editor-questions" class="quiz-editor-questions"></div>
         <button type="button" class="button button-quiet" data-add-quiz-question>＋ Add question</button>
-        <p class="form-hint">Saving changes clears this quiz’s saved best result.</p>
+        <p class="form-hint" data-edit-quiz-hint>Saving changes clears this quiz’s saved best result.</p>
         <div class="dialog-actions">
           <button type="button" class="button button-quiet" data-close-dialog>Cancel</button>
-          <button type="submit" class="button button-primary">Save quiz <span>↗</span></button>
+          <button type="button" class="button button-quiet" data-save-quiz-draft hidden>Save draft</button>
+          <button type="submit" class="button button-primary" data-finish-manual-quiz>Save quiz ↗</button>
         </div>
       </form>
     </dialog>

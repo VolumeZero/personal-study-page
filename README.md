@@ -28,24 +28,29 @@ docker compose down
 - Assign each class a color so its events are easy to tell apart.
 - Practice the built-in cabling safety quiz, which is stored in SQLite.
 - Import other quizzes as JSON, assign them to a class on import, and change that class later.
-- Edit quiz titles, question wording, options, answers, and review notes in Quiz Lab; questions can be added or removed.
+- Edit quiz titles, question wording, options, answers, AI footnotes, and review notes in Quiz Lab; questions can be added or removed.
 - Best quiz results are saved in SQLite and can be reviewed from each quiz card after completing a practice run.
 - Filter quizzes by class, delete individual quizzes, or delete all quizzes assigned to a class.
 - Deleting a class also removes its assignments, calendar events, and assigned quizzes.
 - The overview features a stable daily quiz pick from the quiz library.
 - Export any quiz as an individual JSON file from its quiz card.
-- Save an in-progress quiz and resume it later from Quiz Lab; progress is kept in the current browser.
-- Choose from 15 color palettes in Settings; the preference is saved in your browser.
+- Save an in-progress quiz and resume it later from Quiz Lab; progress is saved in SQLite.
+- Create quizzes manually, save incomplete quiz drafts, and finish them later from Quiz Lab; drafts are saved in SQLite.
+- Choose from 15 color palettes in Settings; your selection is saved in SQLite and follows your workspace across devices.
 - Write and preview Markdown notes in folders, stored as ordinary `.md` files. Export any note as a `.md` file. Paste images into a note, resize them by dragging their corners, and keep the image files stored with the notes.
 - Browse and jump between note headings with the desktop outline panel.
-- Classes, assignments, and imported quizzes are stored in SQLite in the project’s
-  mounted `data/` directory.
+- Classes, assignments, quizzes, quiz drafts, paused quiz progress, theme selection,
+  and best quiz results are stored in SQLite in the project’s mounted `data/` directory.
 
 The host directory `./data/` is bind-mounted to `/data` in the container. The
 SQLite file is `./data/fieldnotes.sqlite3` on the host and
 `/data/fieldnotes.sqlite3` in the container. Data survives container rebuilds
 and `docker compose down`. Back it up by copying the database file; removing it
 deletes the saved workspace.
+
+On the first launch after this update, saved themes, quiz drafts, and paused quiz
+progress are migrated from this browser into SQLite. The old browser keys are
+removed after the server confirms the migration.
 
 The built-in cabling quiz is added to SQLite automatically if it is not already
 there. Imported quizzes are also stored in SQLite; JSON files are only needed as

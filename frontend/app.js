@@ -1,6 +1,7 @@
 const LEGACY_STORAGE_KEY = "fieldnotes-workspace-v1";
 const THEME_STORAGE_KEY = "fieldnotes-theme";
 const PAUSED_QUIZZES_STORAGE_KEY = "fieldnotes-paused-quizzes";
+const QUIZ_DRAFTS_STORAGE_KEY = "fieldnotes-quiz-drafts";
 const CLASS_COLORS = ["#85e0c1", "#a7c8ff", "#f1c987", "#ff9a94", "#c0a2f5", "#9ed5db"];
 const THEME_PALETTES = [
   { id: "network", name: "Network", description: "Mint accents on deep navy." },
@@ -24,7 +25,17 @@ const toast = document.querySelector("#toast");
 const titles = { dashboard: "Overview", classes: "My classes", assignments: "Assignments", calendar: "Calendar", quizzes: "Quiz lab", notes: "Notes", settings: "Settings", "quiz-run": "Quiz lab", "quiz-results": "Quiz results" };
 let page = "dashboard";
 let activeTheme = "network";
-let workspace = { classes: [], assignments: [], quizzes: [], quizClasses: {}, bestQuizResults: {} };
+let workspace = {
+  classes: [],
+  assignments: [],
+  quizzes: [],
+  quizClasses: {},
+  bestQuizResults: {},
+  quizDrafts: [],
+  pausedQuizRuns: {},
+  theme: "network",
+  browserStorageMigrated: false
+};
 let calendarDate = new Date();
 let calendarEvents = [];
 let calendarRequestId = 0;
@@ -33,6 +44,7 @@ let quizClassFilter = "all";
 let activeQuiz = null;
 let viewingBestResult = false;
 let editingQuizId = "";
+let editingQuizDraftId = "";
 let quizIndex = 0;
 let quizAnswers = [];
 let notesIndex = { folders: [], files: [] };
@@ -66,12 +78,6 @@ function normalizeClassColors() {
   }));
 }
 
-try {
-  const savedTheme = localStorage.getItem(THEME_STORAGE_KEY);
-  if (THEME_PALETTES.some((theme) => theme.id === savedTheme)) activeTheme = savedTheme;
-} catch (error) {
-  console.warn("Could not load the saved theme preference.", error);
-}
 document.documentElement.dataset.theme = activeTheme;
 
 async function readServerWorkspace() {
@@ -89,6 +95,20 @@ async function readServerWorkspace() {
   if (typeof data.bestQuizResults !== "object" || Array.isArray(data.bestQuizResults)) {
     throw new Error("The server returned saved quiz results in an unexpected format.");
   }
+  data.quizDrafts ??= [];
+  if (!Array.isArray(data.quizDrafts)) throw new Error("The server returned quiz drafts in an unexpected format.");
+  data.pausedQuizRuns ??= {};
+  if (typeof data.pausedQuizRuns !== "object" || Array.isArray(data.pausedQuizRuns)) {
+    throw new Error("The server returned paused quiz progress in an unexpected format.");
+  }
+  data.theme ??= "network";
+  if (!THEME_PALETTES.some((theme) => theme.id === data.theme)) {
+    throw new Error("The server returned an unavailable theme.");
+  }
+  data.browserStorageMigrated ??= false;
+  if (typeof data.browserStorageMigrated !== "boolean") {
+    throw new Error("The server returned an invalid browser storage migration status.");
+  }
   return data;
 }
 
@@ -100,6 +120,9 @@ function readLegacyWorkspace() {
     if (data && Array.isArray(data.classes) && Array.isArray(data.assignments) && Array.isArray(data.quizzes)) {
       data.quizClasses ??= {};
       data.bestQuizResults ??= {};
+      data.quizDrafts ??= [];
+      data.pausedQuizRuns ??= {};
+      data.theme ??= "network";
       return data;
     }
     throw new Error("Saved browser workspace has an unexpected format.");
@@ -118,24 +141,103 @@ async function loadWorkspace() {
     && Object.keys(savedWorkspace.quizClasses).length === 0;
 
   if (serverIsEmpty) {
-    workspace = readLegacyWorkspace() ?? {
+    workspace = {
+      ...savedWorkspace,
+      ...(readLegacyWorkspace() ?? {
       classes: [{ id: "ict-networking", name: "ICT / Networking", instructor: "", details: "Cabling, networking & infrastructure", color: CLASS_COLORS[0] }],
       assignments: [],
       quizzes: [],
       quizClasses: {},
       bestQuizResults: {}
+      })
     };
-    normalizeClassColors();
-    if (!await saveWorkspace()) throw new Error("The initial workspace could not be saved to the server.");
   } else {
     workspace = savedWorkspace;
-    normalizeClassColors();
+  }
+  workspace.quizDrafts ??= [];
+  workspace.pausedQuizRuns ??= {};
+  workspace.theme ??= "network";
+  workspace.browserStorageMigrated = savedWorkspace.browserStorageMigrated;
+  normalizeClassColors();
+
+  if (!savedWorkspace.browserStorageMigrated) migrateBrowserStorage();
+  applyTheme(workspace.theme);
+  if (serverIsEmpty || !savedWorkspace.browserStorageMigrated) {
+    workspace.browserStorageMigrated = true;
+    if (!await saveWorkspace()) throw new Error("The initial workspace data could not be saved to the server.");
+    clearMigratedBrowserStorage();
+  }
+}
+
+function readBrowserStorageJson(key, label) {
+  try {
+    const saved = localStorage.getItem(key);
+    return saved ? JSON.parse(saved) : null;
+  } catch (error) {
+    console.warn(`Could not read the previous browser ${label} for migration.`, error);
+    return null;
+  }
+}
+
+function migrateBrowserStorage() {
+  try {
+    const savedTheme = localStorage.getItem(THEME_STORAGE_KEY);
+    if (workspace.theme === "network" && THEME_PALETTES.some((theme) => theme.id === savedTheme)) {
+      workspace.theme = savedTheme;
+    }
+  } catch (error) {
+    console.warn("Could not read the previous browser theme for migration.", error);
   }
 
-  try {
-    localStorage.removeItem(LEGACY_STORAGE_KEY);
-  } catch (error) {
-    console.warn("The old browser workspace could not be cleared after migration.", error);
+  const savedDrafts = readBrowserStorageJson(QUIZ_DRAFTS_STORAGE_KEY, "quiz drafts");
+  if (Array.isArray(savedDrafts)) {
+    const existingIds = new Set([
+      ...workspace.quizDrafts.map((draft) => draft.id),
+      ...workspace.quizzes.map((quiz) => quiz.id)
+    ]);
+    const migratedDrafts = savedDrafts.filter((draft) => {
+      if (!draft || typeof draft.id !== "string" || !Array.isArray(draft.questions) || existingIds.has(draft.id)) {
+        return false;
+      }
+      existingIds.add(draft.id);
+      return true;
+    });
+    workspace.quizDrafts.push(...migratedDrafts);
+  } else if (savedDrafts !== null) {
+    console.warn("Previous browser quiz drafts had an unexpected format and were not migrated.");
+  }
+
+  const savedRuns = readBrowserStorageJson(PAUSED_QUIZZES_STORAGE_KEY, "paused quiz progress");
+  if (savedRuns && typeof savedRuns === "object" && !Array.isArray(savedRuns)) {
+    for (const [quizId, progress] of Object.entries(savedRuns)) {
+      if (workspace.pausedQuizRuns[quizId]) continue;
+      const quiz = workspace.quizzes.find((item) => item.id === quizId);
+      if (
+        quiz
+        && progress
+        && progress.fingerprint === quizFingerprint(quiz)
+        && Number.isInteger(progress.index)
+        && progress.index >= 0
+        && progress.index < quiz.questions.length
+        && Array.isArray(progress.answers)
+        && progress.answers.length === quiz.questions.length
+        && progress.answers.every((answer) => answer && typeof answer.value === "string")
+      ) {
+        workspace.pausedQuizRuns[quizId] = progress;
+      }
+    }
+  } else if (savedRuns !== null) {
+    console.warn("Previous browser quiz progress had an unexpected format and was not migrated.");
+  }
+}
+
+function clearMigratedBrowserStorage() {
+  for (const key of [LEGACY_STORAGE_KEY, THEME_STORAGE_KEY, PAUSED_QUIZZES_STORAGE_KEY, QUIZ_DRAFTS_STORAGE_KEY]) {
+    try {
+      localStorage.removeItem(key);
+    } catch (error) {
+      console.warn("Previous browser data could not be cleared after migration.", error);
+    }
   }
 }
 
@@ -873,6 +975,26 @@ function renderAssignments() {
     <div class="assignment-page-list">${groups.join("") || `<div class="section-card empty-state assignment-empty-state">${emptyMessage}</div>`}</div>`;
 }
 
+function readQuizDrafts() {
+  return workspace.quizDrafts;
+}
+
+async function writeQuizDrafts(drafts) {
+  workspace.quizDrafts = drafts;
+  return persistWorkspace();
+}
+
+function renderQuizDrafts() {
+  const drafts = readQuizDrafts();
+  if (!drafts.length) return "";
+  const cards = drafts.map((draft) => `
+    <article class="quiz-draft-card">
+      <div class="quiz-draft-copy"><strong>${escapeHtml(draft.title || "Untitled quiz draft")}</strong><span>${draft.questions.length} ${draft.questions.length === 1 ? "question" : "questions"} · Saved ${escapeHtml(new Date(draft.savedAt || Date.now()).toLocaleString())}</span></div>
+      <div class="quiz-draft-actions"><button class="button button-primary button-small" type="button" data-resume-quiz-draft="${escapeHtml(draft.id)}">Continue editing</button><button class="button button-danger button-small" type="button" data-delete-quiz-draft="${escapeHtml(draft.id)}">Delete draft</button></div>
+    </article>`).join("");
+  return `<section class="quiz-drafts section-card"><div class="section-heading"><div><h2>Quiz drafts</h2><p>Saved to your study workspace. Continue writing whenever you’re ready.</p></div></div><div class="quiz-draft-list">${cards}</div></section>`;
+}
+
 function quizFingerprint(quiz) {
   const serialized = JSON.stringify(quiz);
   let hash = 2166136261;
@@ -884,17 +1006,7 @@ function quizFingerprint(quiz) {
 }
 
 function readPausedQuizRuns() {
-  try {
-    const saved = localStorage.getItem(PAUSED_QUIZZES_STORAGE_KEY);
-    const runs = saved ? JSON.parse(saved) : {};
-    if (!runs || typeof runs !== "object" || Array.isArray(runs)) {
-      throw new Error("Saved quiz progress has an unexpected format.");
-    }
-    return runs;
-  } catch (error) {
-    console.error("Could not read paused quiz progress.", error);
-    return {};
-  }
+  return workspace.pausedQuizRuns;
 }
 
 function getPausedQuizProgress(quiz) {
@@ -907,21 +1019,15 @@ function getPausedQuizProgress(quiz) {
   return progress;
 }
 
-function writePausedQuizProgress(quizId, progress) {
+async function writePausedQuizProgress(quizId, progress) {
   const runs = readPausedQuizRuns();
   if (progress) runs[quizId] = progress;
   else delete runs[quizId];
-  try {
-    localStorage.setItem(PAUSED_QUIZZES_STORAGE_KEY, JSON.stringify(runs));
-    return true;
-  } catch (error) {
-    console.error("Could not save paused quiz progress.", error);
-    showToast("Quiz progress could not be saved in this browser.");
-    return false;
-  }
+  return persistWorkspace();
 }
 
-function clearPausedQuizProgress(quizId) {
+async function clearPausedQuizProgress(quizId) {
+  if (!readPausedQuizRuns()[quizId]) return true;
   return writePausedQuizProgress(quizId, null);
 }
 
@@ -965,8 +1071,9 @@ function renderQuizzes() {
   const emptyMessage = quizLibrary.length
     ? "No quizzes match this class category."
     : "No quizzes available. Import a quiz JSON file below.";
-  const actions = `<div class="quiz-page-actions"><button class="button button-quiet" type="button" data-quiz-help>How to create & add a quiz</button></div>`;
+  const actions = `<div class="quiz-page-actions"><button class="button button-primary" type="button" data-create-manual-quiz>＋ Create quiz</button><button class="button button-quiet" type="button" data-quiz-help>How to create & add a quiz</button></div>`;
   app.innerHTML = `${pageHeading("PRACTICE MAKES IT STICK", "Quiz lab.", "Low-pressure practice to help the ideas click.", actions)}
+    ${renderQuizDrafts()}
     <div class="quiz-filter-bar"><label>Class category<select id="quiz-class-filter">${filterOptions}</select></label>${bulkDeleteButton}</div>
     <div class="quiz-grid">${cards || `<div class="section-card empty-state">${emptyMessage}</div>`}</div>
     <div class="import-panel"><div><strong>Bring in another quiz</strong>Choose a class and JSON file to add a quiz to your library.</div><button class="button button-quiet button-small" type="button" data-open-quiz-import>Import quiz <span>↗</span></button></div>`;
@@ -1009,18 +1116,48 @@ function openQuizEditor(quizId) {
   const quiz = quizLibrary.find((item) => item.id === quizId);
   if (!quiz) return;
   editingQuizId = quiz.id;
+  editingQuizDraftId = "";
+  populateQuizEditor(quiz, false);
+}
+
+function populateQuizEditor(quiz, isDraft) {
   const form = document.querySelector("#quiz-edit-form");
   form.reset();
   form.elements.title.value = quiz.title;
   form.elements.description.value = quiz.description ?? "";
+  form.elements.answerKeyNote.value = quiz.answerKeyNote ?? "";
   const questions = document.querySelector("#quiz-editor-questions");
   questions.innerHTML = quiz.questions.map(renderQuizQuestionEditor).join("");
   questions.querySelectorAll("[data-quiz-question]").forEach((card, index) => {
     card.dataset.originalQuestion = JSON.stringify(quiz.questions[index]);
     updateQuizQuestionEditorFields(card);
   });
-  document.querySelector("#quiz-edit-dialog").showModal();
+  const dialog = document.querySelector("#quiz-edit-dialog");
+  dialog.querySelector("#quiz-editor-title").textContent = isDraft ? "Create a quiz" : "Edit quiz";
+  dialog.querySelector("[data-save-quiz-draft]").hidden = !isDraft;
+  dialog.querySelector("[data-finish-manual-quiz]").textContent = isDraft ? "Add to Quiz Lab ↗" : "Save quiz ↗";
+  dialog.querySelector("[data-edit-quiz-hint]").hidden = isDraft;
+  dialog.showModal();
   form.elements.title.focus();
+}
+
+function openManualQuizEditor(draft) {
+  editingQuizId = "";
+  editingQuizDraftId = draft?.id || makeId();
+  const baseQuiz = draft ?? {
+    id: editingQuizDraftId,
+    title: "",
+    description: "",
+    category: "Manual quiz",
+    questions: [{
+      type: "multiple-choice",
+      text: "",
+      options: ["Option 1", "Option 2"],
+      answer: "Option 1",
+      explanation: ""
+    }]
+  };
+  populateQuizEditor(baseQuiz, true);
 }
 
 function readQuizEditor(form, originalQuiz) {
@@ -1028,6 +1165,7 @@ function readQuizEditor(form, originalQuiz) {
     ...originalQuiz,
     title: form.elements.title.value.trim(),
     description: form.elements.description.value.trim(),
+    answerKeyNote: form.elements.answerKeyNote.value.trim(),
     questions: []
   };
   for (const card of form.querySelectorAll("[data-quiz-question]")) {
@@ -1074,11 +1212,18 @@ function readQuizEditor(form, originalQuiz) {
 async function saveQuizEdits(form) {
   const quizIndexInWorkspace = workspace.quizzes.findIndex((quiz) => quiz.id === editingQuizId);
   const quizIndexInLibrary = quizLibrary.findIndex((quiz) => quiz.id === editingQuizId);
-  if (quizIndexInWorkspace < 0 || quizIndexInLibrary < 0) {
+  if (editingQuizId && (quizIndexInWorkspace < 0 || quizIndexInLibrary < 0)) {
     showToast("That quiz could not be found.");
     return;
   }
-  const updatedQuiz = readQuizEditor(form, workspace.quizzes[quizIndexInWorkspace]);
+  const originalQuiz = editingQuizId
+    ? workspace.quizzes[quizIndexInWorkspace]
+    : readQuizDrafts().find((draft) => draft.id === editingQuizDraftId) ?? {
+      id: editingQuizDraftId,
+      category: "Manual quiz",
+      questions: []
+    };
+  const updatedQuiz = readQuizEditor(form, originalQuiz);
   if (!updatedQuiz.title) {
     showToast("Enter a title for this quiz.");
     form.elements.title.focus();
@@ -1117,15 +1262,54 @@ async function saveQuizEdits(form) {
     showToast("Some quiz details are invalid. Check the question types and answers.");
     return;
   }
+  if (!editingQuizId) {
+    if (quizLibrary.some((quiz) => quiz.id === updatedQuiz.id)) updatedQuiz.id = makeId();
+    workspace.quizzes.push(updatedQuiz);
+    workspace.quizDrafts = readQuizDrafts().filter((draft) => draft.id !== editingQuizDraftId);
+    if (!await persistWorkspace()) return;
+    quizLibrary.push(updatedQuiz);
+    form.closest("dialog").close();
+    editingQuizDraftId = "";
+    renderQuizzes();
+    showToast("Your quiz was added to Quiz Lab.");
+    return;
+  }
   workspace.quizzes[quizIndexInWorkspace] = updatedQuiz;
   delete workspace.bestQuizResults[editingQuizId];
+  delete workspace.pausedQuizRuns[editingQuizId];
   if (!await persistWorkspace()) return;
-  clearPausedQuizProgress(editingQuizId);
   quizLibrary[quizIndexInLibrary] = updatedQuiz;
   form.closest("dialog").close();
   editingQuizId = "";
   renderQuizzes();
   showToast("Quiz changes saved. Its previous best result was cleared.");
+}
+
+async function saveQuizDraft(form) {
+  if (!editingQuizDraftId) return;
+  const existingDraft = readQuizDrafts().find((draft) => draft.id === editingQuizDraftId);
+  const draft = readQuizEditor(form, existingDraft ?? {
+    id: editingQuizDraftId,
+    category: "Manual quiz",
+    questions: []
+  });
+  draft.savedAt = new Date().toISOString();
+  const drafts = readQuizDrafts().filter((item) => item.id !== draft.id);
+  drafts.unshift(draft);
+  if (!await writeQuizDrafts(drafts)) return;
+  form.closest("dialog").close();
+  editingQuizDraftId = "";
+  renderQuizzes();
+  showToast("Quiz draft saved. You can continue it later from Quiz Lab.");
+}
+
+async function deleteQuizDraft(draftId) {
+  const draft = readQuizDrafts().find((item) => item.id === draftId);
+  if (!draft || !await confirmAction("Delete quiz draft?", `Permanently delete "${draft.title || "Untitled quiz draft"}"?`, "Delete draft")) return;
+  const drafts = readQuizDrafts().filter((item) => item.id !== draftId);
+  if (!await writeQuizDrafts(drafts)) return;
+  renderQuizzes();
+  showToast("Quiz draft deleted.");
 }
 
 function openQuizImportDialog() {
@@ -1178,7 +1362,7 @@ async function deleteQuizzes(quizIds, confirmation, title = "Delete quizzes?") {
   for (const id of ids) {
     delete workspace.quizClasses[id];
     delete workspace.bestQuizResults[id];
-    clearPausedQuizProgress(id);
+    delete workspace.pausedQuizRuns[id];
   }
   if (!await persistWorkspace()) return;
   quizLibrary = workspace.quizzes.filter(validateQuiz);
@@ -1191,13 +1375,7 @@ function applyTheme(themeId) {
   if (!theme) throw new Error("That color palette is not available.");
   activeTheme = theme.id;
   document.documentElement.dataset.theme = theme.id;
-  try {
-    localStorage.setItem(THEME_STORAGE_KEY, theme.id);
-    return true;
-  } catch (error) {
-    console.error("Could not save the theme preference.", error);
-    return false;
-  }
+  return true;
 }
 
 function renderSettings() {
@@ -1213,7 +1391,7 @@ function renderSettings() {
     </button>`).join("");
   app.innerHTML = `${pageHeading("MAKE IT YOURS", "Settings.", "Choose the colors that feel right for your study space.")}
     <section class="section-card theme-settings-card">
-      <div class="theme-settings-heading"><div><h2>Theme colors</h2><p>Your choice is saved in this browser and applies across Fieldnotes.</p></div></div>
+      <div class="theme-settings-heading"><div><h2>Theme colors</h2><p>Your choice is saved to your study workspace and applies across devices.</p></div></div>
       <div class="theme-options" role="group" aria-label="Color palettes">${themeOptions}</div>
     </section>`;
 }
@@ -1442,20 +1620,20 @@ async function loadQuizLibrary() {
   render();
 }
 
-function startQuiz(quizId) {
+async function startQuiz(quizId) {
   activeQuiz = quizLibrary.find((quiz) => quiz.id === quizId);
   if (!activeQuiz) {
     showToast("That quiz could not be found.");
     return;
   }
-  clearPausedQuizProgress(quizId);
+  if (!await clearPausedQuizProgress(quizId)) return;
   viewingBestResult = false;
   quizIndex = 0;
   quizAnswers = activeQuiz.questions.map(() => ({ value: "", manualCorrect: null }));
   setPage("quiz-run");
 }
 
-function resumeQuiz(quizId) {
+async function resumeQuiz(quizId) {
   const quiz = quizLibrary.find((item) => item.id === quizId);
   if (!quiz) {
     showToast("That quiz could not be found.");
@@ -1463,7 +1641,7 @@ function resumeQuiz(quizId) {
   }
   const progress = getPausedQuizProgress(quiz);
   if (!progress) {
-    clearPausedQuizProgress(quizId);
+    if (!await clearPausedQuizProgress(quizId)) return;
     showToast("That saved quiz progress is no longer available.");
     renderQuizzes();
     return;
@@ -1478,10 +1656,10 @@ function resumeQuiz(quizId) {
   setPage("quiz-run");
 }
 
-function pauseQuiz() {
+async function pauseQuiz() {
   if (!activeQuiz) return;
   collectCurrentAnswer();
-  const saved = writePausedQuizProgress(activeQuiz.id, {
+  const saved = await writePausedQuizProgress(activeQuiz.id, {
     fingerprint: quizFingerprint(activeQuiz),
     index: quizIndex,
     answers: quizAnswers.map((answer) => ({
@@ -1598,9 +1776,11 @@ document.addEventListener("click", async (event) => {
       console.error("An unavailable theme palette was selected.");
       return;
     }
-    const saved = applyTheme(theme.id);
+    workspace.theme = theme.id;
+    if (!await persistWorkspace()) return;
+    applyTheme(theme.id);
     renderSettings();
-    showToast(saved ? `${theme.name} theme applied.` : "Theme applied, but could not be saved in this browser.");
+    showToast(`${theme.name} theme saved to your study workspace.`);
     return;
   }
   if (target.hasAttribute("data-refresh-notes")) {
@@ -1631,6 +1811,28 @@ document.addEventListener("click", async (event) => {
     document.querySelector("#quiz-help-dialog").showModal();
   }
   if (target.hasAttribute("data-open-quiz-import")) openQuizImportDialog();
+  if (target.hasAttribute("data-create-manual-quiz")) {
+    openManualQuizEditor();
+    return;
+  }
+  if (target.dataset.resumeQuizDraft) {
+    const draft = readQuizDrafts().find((item) => item.id === target.dataset.resumeQuizDraft);
+    if (!draft) {
+      showToast("That quiz draft could not be found.");
+      renderQuizzes();
+      return;
+    }
+    openManualQuizEditor(draft);
+    return;
+  }
+  if (target.dataset.deleteQuizDraft) {
+    await deleteQuizDraft(target.dataset.deleteQuizDraft);
+    return;
+  }
+  if (target.hasAttribute("data-save-quiz-draft")) {
+    await saveQuizDraft(document.querySelector("#quiz-edit-form"));
+    return;
+  }
   if (target.dataset.editQuiz) openQuizEditor(target.dataset.editQuiz);
   if (target.hasAttribute("data-add-quiz-question")) {
     const questions = document.querySelector("#quiz-editor-questions");
@@ -1679,6 +1881,7 @@ document.addEventListener("click", async (event) => {
       if (classId === item.id) {
         delete workspace.quizClasses[quizId];
         delete workspace.bestQuizResults[quizId];
+        delete workspace.pausedQuizRuns[quizId];
       }
     }
     if (quizClassFilter === item.id) quizClassFilter = "all";
@@ -1738,13 +1941,13 @@ document.addEventListener("click", async (event) => {
     return;
   }
   if (target.dataset.resumeQuiz) {
-    resumeQuiz(target.dataset.resumeQuiz);
+    await resumeQuiz(target.dataset.resumeQuiz);
     return;
   }
-  if (target.dataset.startQuiz) startQuiz(target.dataset.startQuiz);
+  if (target.dataset.startQuiz) await startQuiz(target.dataset.startQuiz);
   if (target.dataset.exportQuiz) downloadQuiz(target.dataset.exportQuiz);
   if (target.hasAttribute("data-pause-quiz")) {
-    pauseQuiz();
+    await pauseQuiz();
     return;
   }
   if (target.hasAttribute("data-quiz-prev") && quizIndex > 0) {
@@ -1758,7 +1961,7 @@ document.addEventListener("click", async (event) => {
       quizIndex += 1;
       renderQuizQuestion();
     } else {
-      clearPausedQuizProgress(activeQuiz.id);
+      if (!await clearPausedQuizProgress(activeQuiz.id)) return;
       setPage("quiz-results");
       await saveBestQuizResult();
       renderQuizResults();
@@ -1769,7 +1972,7 @@ document.addEventListener("click", async (event) => {
     await saveBestQuizResult();
     renderQuizResults();
   }
-  if (target.hasAttribute("data-restart-quiz")) startQuiz(activeQuiz.id);
+  if (target.hasAttribute("data-restart-quiz")) await startQuiz(activeQuiz.id);
 });
 
 document.addEventListener("submit", async (event) => {
