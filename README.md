@@ -49,6 +49,27 @@ question wording and general cabling knowledge; two course-specific questions ar
 marked for self-review. Check the ambiguous ladder-safety item and inferred answers
 against your lecture notes or instructor.
 
+## Create and add an AI-generated quiz
+
+1. Give your AI the study PDF or notes and the instructions in [AI.md](./AI.md).
+   Ask it to preserve the question order, avoid guessing uncertain answers, and
+   return one valid JSON object without Markdown fences. For example:
+
+   > Follow the attached AI.md instructions to convert this study material into
+   > a Fieldnotes quiz. Preserve the questions and their order. Mark uncertain
+   > answers for manual review. Return only the quiz JSON.
+
+2. Save the generated file as
+   `frontend/data/<descriptive-quiz-name>.json`. If your AI can edit this
+   workspace, ask it to create the file at that path. Keep the existing
+   `cabling-safety-quiz-2026.json` file unchanged.
+3. In Fieldnotes, open **Quiz lab**, choose **Import JSON**, select the file from
+   `frontend/data/`, and assign it to the correct class before importing.
+
+The app validates and saves imported quizzes in SQLite at
+`data/fieldnotes.sqlite3`. Merely placing a JSON file in `frontend/data/` does
+not import it; use **Import JSON** to add it to your workspace.
+
 ## Quiz JSON format
 
 Each quiz is a JSON object with a `title` and a non-empty `questions` array. Every
