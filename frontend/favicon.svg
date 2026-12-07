@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <title>Fieldnotes</title>
+  <rect x="1" y="1" width="30" height="30" rx="9" fill="#1e3a34" stroke="#355361" stroke-width="1.5"/>
+  <rect x="8" y="15" width="4" height="11" rx="2" fill="#85e0c1" opacity=".65"/>
+  <rect x="14" y="7" width="4" height="19" rx="2" fill="#85e0c1"/>
+  <rect x="20" y="11" width="4" height="15" rx="2" fill="#85e0c1" opacity=".8"/>
+</svg>
