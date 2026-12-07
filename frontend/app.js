@@ -21,6 +21,7 @@ let quizLibrary = [];
 let quizClassFilter = "all";
 let activeQuiz = null;
 let viewingBestResult = false;
+let editingQuizId = "";
 let quizIndex = 0;
 let quizAnswers = [];
 let notesIndex = { folders: [], files: [] };
@@ -700,7 +701,7 @@ function renderQuizzes() {
     const bestResultButton = bestResult
       ? `<button class="button button-quiet button-small quiz-best-result-button" data-view-best-result="${escapeHtml(quiz.id)}">View best · ${bestResult.correct}/${bestResult.total}</button>`
       : "";
-    return `<article class="quiz-card"><div class="quiz-tag">${escapeHtml(badgeLabel)}</div><h3>${escapeHtml(quiz.title)}</h3><p>${escapeHtml(quiz.description || "A quick practice session to help it stick.")}</p><div class="quiz-meta"><span>${quiz.questions.length} QUESTIONS</span><span>·</span><span>SELF-PACED</span></div><div class="quiz-assignment"><label>Class<select data-quiz-class="${escapeHtml(quiz.id)}"><option value="">Unassigned</option>${classOptions}</select></label></div><div class="quiz-card-actions"><button class="button button-primary button-small" data-start-quiz="${escapeHtml(quiz.id)}">Start practice <span>↗</span></button><button class="button button-danger button-small" data-delete-quiz="${escapeHtml(quiz.id)}" aria-label="Delete ${escapeHtml(quiz.title)}">Delete</button></div><div class="quiz-card-secondary-actions"><button class="button button-quiet button-small" data-export-quiz="${escapeHtml(quiz.id)}">↓ Export JSON</button>${bestResultButton}</div>${quiz.answerKeyNote ? `<div class="quiz-warning">${escapeHtml(quiz.answerKeyNote)}</div>` : ""}</article>`;
+    return `<article class="quiz-card"><div class="quiz-tag">${escapeHtml(badgeLabel)}</div><h3>${escapeHtml(quiz.title)}</h3><p>${escapeHtml(quiz.description || "A quick practice session to help it stick.")}</p><div class="quiz-meta"><span>${quiz.questions.length} QUESTIONS</span><span>·</span><span>SELF-PACED</span></div><div class="quiz-assignment"><label>Class<select data-quiz-class="${escapeHtml(quiz.id)}"><option value="">Unassigned</option>${classOptions}</select></label></div><div class="quiz-card-actions"><button class="button button-primary button-small" data-start-quiz="${escapeHtml(quiz.id)}">Start practice <span>↗</span></button><button class="button button-quiet button-small" data-edit-quiz="${escapeHtml(quiz.id)}">Edit</button><button class="button button-danger button-small" data-delete-quiz="${escapeHtml(quiz.id)}" aria-label="Delete ${escapeHtml(quiz.title)}">Delete</button></div><div class="quiz-card-secondary-actions"><button class="button button-quiet button-small" data-export-quiz="${escapeHtml(quiz.id)}">↓ Export JSON</button>${bestResultButton}</div>${quiz.answerKeyNote ? `<div class="quiz-warning">${escapeHtml(quiz.answerKeyNote)}</div>` : ""}</article>`;
   }).join("");
   const filteredClass = workspace.classes.find((item) => item.id === quizClassFilter);
   const filteredClassQuizzes = filteredClass
@@ -717,6 +718,161 @@ function renderQuizzes() {
     <div class="quiz-filter-bar"><label>Class category<select id="quiz-class-filter">${filterOptions}</select></label>${bulkDeleteButton}</div>
     <div class="quiz-grid">${cards || `<div class="section-card empty-state">${emptyMessage}</div>`}</div>
     <div class="import-panel"><div><strong>Bring in another quiz</strong>Choose a class and JSON file to add a quiz to your library.</div><button class="button button-quiet button-small" type="button" data-open-quiz-import>Import quiz <span>↗</span></button></div>`;
+}
+
+function renderQuizQuestionEditor(question, index) {
+  const isManualReview = question.manualReview === true;
+  const options = Array.isArray(question.options) ? question.options : [];
+  const answer = Array.isArray(question.answer) ? question.answer.join("\n") : question.answer ?? "";
+  return `<fieldset class="quiz-editor-question" data-quiz-question>
+    <legend data-question-legend>Question ${index + 1}</legend>
+    <label>Question text<textarea data-question-text rows="2" required>${escapeHtml(question.text ?? "")}</textarea></label>
+    <label>Question type<select data-question-type>
+      <option value="multiple-choice" ${question.type === "multiple-choice" ? "selected" : ""}>Multiple choice</option>
+      <option value="boolean" ${question.type === "boolean" ? "selected" : ""}>True / false</option>
+      <option value="short-answer" ${question.type === "short-answer" ? "selected" : ""}>Short answer</option>
+    </select></label>
+    <label class="question-options-row">Options<textarea data-question-options rows="3" placeholder="One option per line">${escapeHtml(options.join("\n"))}</textarea><span class="form-hint">Enter one choice per line.</span></label>
+    <label class="question-answer-row">Correct answer<input data-question-choice-answer value="${escapeHtml(Array.isArray(question.answer) ? question.answer[0] ?? "" : question.answer ?? "")}" placeholder="Must match one option exactly"></label>
+    <label class="question-answer-row">Correct answer<select data-question-boolean-answer><option value="True" ${question.answer === "True" ? "selected" : ""}>True</option><option value="False" ${question.answer === "False" ? "selected" : ""}>False</option></select></label>
+    <label class="question-answer-row">Accepted answers<textarea data-question-short-answer rows="2" placeholder="One accepted answer per line">${escapeHtml(answer)}</textarea><span class="form-hint">Answer matching ignores case and punctuation.</span></label>
+    <label class="question-review-toggle"><input data-question-manual type="checkbox" ${isManualReview ? "checked" : ""}> Learner will self-review this question</label>
+    <label class="question-review-prompt-row">Self-review prompt<textarea data-question-review-prompt rows="2" placeholder="What should the learner check?">${escapeHtml(question.reviewPrompt ?? "")}</textarea></label>
+    <label>Explanation <span class="optional">(optional)</span><textarea data-question-explanation rows="2">${escapeHtml(question.explanation ?? "")}</textarea></label>
+    <button class="button button-danger button-small" type="button" data-remove-quiz-question>Remove question</button>
+  </fieldset>`;
+}
+
+function updateQuizQuestionEditorFields(card) {
+  const type = card.querySelector("[data-question-type]").value;
+  const manual = card.querySelector("[data-question-manual]").checked;
+  card.querySelector(".question-options-row").hidden = type === "short-answer";
+  card.querySelector("[data-question-choice-answer]").closest("label").hidden = type !== "multiple-choice" || manual;
+  card.querySelector("[data-question-boolean-answer]").closest("label").hidden = type !== "boolean" || manual;
+  card.querySelector("[data-question-short-answer]").closest("label").hidden = type !== "short-answer" || manual;
+  card.querySelector(".question-review-prompt-row").hidden = !manual;
+}
+
+function openQuizEditor(quizId) {
+  const quiz = quizLibrary.find((item) => item.id === quizId);
+  if (!quiz) return;
+  editingQuizId = quiz.id;
+  const form = document.querySelector("#quiz-edit-form");
+  form.reset();
+  form.elements.title.value = quiz.title;
+  form.elements.description.value = quiz.description ?? "";
+  const questions = document.querySelector("#quiz-editor-questions");
+  questions.innerHTML = quiz.questions.map(renderQuizQuestionEditor).join("");
+  questions.querySelectorAll("[data-quiz-question]").forEach((card, index) => {
+    card.dataset.originalQuestion = JSON.stringify(quiz.questions[index]);
+    updateQuizQuestionEditorFields(card);
+  });
+  document.querySelector("#quiz-edit-dialog").showModal();
+  form.elements.title.focus();
+}
+
+function readQuizEditor(form, originalQuiz) {
+  const updatedQuiz = {
+    ...originalQuiz,
+    title: form.elements.title.value.trim(),
+    description: form.elements.description.value.trim(),
+    questions: []
+  };
+  for (const card of form.querySelectorAll("[data-quiz-question]")) {
+    const type = card.querySelector("[data-question-type]").value;
+    const text = card.querySelector("[data-question-text]").value.trim();
+    const manualReview = card.querySelector("[data-question-manual]").checked;
+    let originalQuestion = {};
+    try {
+      originalQuestion = JSON.parse(card.dataset.originalQuestion || "{}");
+    } catch (error) {
+      console.error("Could not read the quiz question being edited.", error);
+    }
+    const question = {
+      ...originalQuestion,
+      type,
+      text,
+      explanation: card.querySelector("[data-question-explanation]").value.trim()
+    };
+    delete question.options;
+    delete question.answer;
+    delete question.manualReview;
+    delete question.reviewPrompt;
+    if (type !== "short-answer") {
+      question.options = type === "boolean"
+        ? ["True", "False"]
+        : card.querySelector("[data-question-options]").value.split("\n").map((option) => option.trim()).filter(Boolean);
+    }
+    if (manualReview) {
+      question.manualReview = true;
+      question.reviewPrompt = card.querySelector("[data-question-review-prompt]").value.trim();
+    } else if (type === "multiple-choice") {
+      question.answer = card.querySelector("[data-question-choice-answer]").value.trim();
+    } else if (type === "boolean") {
+      question.answer = card.querySelector("[data-question-boolean-answer]").value;
+    } else {
+      const answers = card.querySelector("[data-question-short-answer]").value.split("\n").map((answer) => answer.trim()).filter(Boolean);
+      question.answer = answers.length === 1 ? answers[0] : answers;
+    }
+    updatedQuiz.questions.push(question);
+  }
+  return updatedQuiz;
+}
+
+async function saveQuizEdits(form) {
+  const quizIndexInWorkspace = workspace.quizzes.findIndex((quiz) => quiz.id === editingQuizId);
+  const quizIndexInLibrary = quizLibrary.findIndex((quiz) => quiz.id === editingQuizId);
+  if (quizIndexInWorkspace < 0 || quizIndexInLibrary < 0) {
+    showToast("That quiz could not be found.");
+    return;
+  }
+  const updatedQuiz = readQuizEditor(form, workspace.quizzes[quizIndexInWorkspace]);
+  if (!updatedQuiz.title) {
+    showToast("Enter a title for this quiz.");
+    form.elements.title.focus();
+    return;
+  }
+  if (!updatedQuiz.questions.length) {
+    showToast("A quiz must have at least one question.");
+    return;
+  }
+  for (const [index, question] of updatedQuiz.questions.entries()) {
+    if (!question.text) {
+      showToast(`Enter text for question ${index + 1}.`);
+      return;
+    }
+    if (question.type === "multiple-choice") {
+      if (question.options.length < 2 || new Set(question.options).size !== question.options.length) {
+        showToast(`Question ${index + 1} needs at least two unique options.`);
+        return;
+      }
+      if (!question.manualReview && !question.options.includes(question.answer)) {
+        showToast(`Question ${index + 1}’s correct answer must match one of its options.`);
+        return;
+      }
+    }
+    if (question.type === "boolean" && !question.manualReview && !["True", "False"].includes(question.answer)) {
+      showToast(`Choose a correct answer for question ${index + 1}.`);
+      return;
+    }
+    if (question.type === "short-answer" && !question.manualReview
+      && !(Array.isArray(question.answer) ? question.answer.length : Boolean(question.answer))) {
+      showToast(`Add at least one accepted answer for question ${index + 1}.`);
+      return;
+    }
+  }
+  if (!validateQuiz(updatedQuiz)) {
+    showToast("Some quiz details are invalid. Check the question types and answers.");
+    return;
+  }
+  workspace.quizzes[quizIndexInWorkspace] = updatedQuiz;
+  delete workspace.bestQuizResults[editingQuizId];
+  if (!await persistWorkspace()) return;
+  quizLibrary[quizIndexInLibrary] = updatedQuiz;
+  form.closest("dialog").close();
+  editingQuizId = "";
+  renderQuizzes();
+  showToast("Quiz changes saved. Its previous best result was cleared.");
 }
 
 function openQuizImportDialog() {
@@ -1152,6 +1308,36 @@ document.addEventListener("click", async (event) => {
     document.querySelector("#quiz-help-dialog").showModal();
   }
   if (target.hasAttribute("data-open-quiz-import")) openQuizImportDialog();
+  if (target.dataset.editQuiz) openQuizEditor(target.dataset.editQuiz);
+  if (target.hasAttribute("data-add-quiz-question")) {
+    const questions = document.querySelector("#quiz-editor-questions");
+    const index = questions.querySelectorAll("[data-quiz-question]").length;
+    const card = document.createElement("div");
+    card.innerHTML = renderQuizQuestionEditor({
+      type: "multiple-choice",
+      text: "",
+      options: ["Option 1", "Option 2"],
+      answer: "Option 1"
+    }, index);
+    const question = card.firstElementChild;
+    question.dataset.originalQuestion = "{}";
+    questions.append(question);
+    updateQuizQuestionEditorFields(question);
+    question.querySelector("[data-question-text]").focus();
+    return;
+  }
+  if (target.hasAttribute("data-remove-quiz-question")) {
+    const questions = document.querySelectorAll("#quiz-editor-questions [data-quiz-question]");
+    if (questions.length <= 1) {
+      showToast("A quiz must have at least one question.");
+      return;
+    }
+    target.closest("[data-quiz-question]").remove();
+    document.querySelectorAll("#quiz-editor-questions [data-quiz-question]").forEach((card, index) => {
+      card.querySelector("[data-question-legend]").textContent = `Question ${index + 1}`;
+    });
+    return;
+  }
   if (target.dataset.editClass) openClassDialog(workspace.classes.find((item) => item.id === target.dataset.editClass));
   if (target.dataset.deleteClass) {
     const item = workspace.classes.find((existing) => existing.id === target.dataset.deleteClass);
@@ -1247,6 +1433,11 @@ document.addEventListener("click", async (event) => {
 });
 
 document.addEventListener("submit", async (event) => {
+  if (event.target.matches("#quiz-edit-form")) {
+    event.preventDefault();
+    await saveQuizEdits(event.target);
+    return;
+  }
   if (event.target.matches("#quiz-import-form")) {
     event.preventDefault();
     await importQuiz(event.target);
@@ -1334,6 +1525,10 @@ document.querySelector("#assignment-form").addEventListener("submit", async (eve
 });
 
 document.addEventListener("change", async (event) => {
+  if (event.target.matches("[data-question-type], [data-question-manual]")) {
+    updateQuizQuestionEditorFields(event.target.closest("[data-quiz-question]"));
+    return;
+  }
   if (event.target.matches('#calendar-event-form [name="recurrence"]')) {
     updateRecurrenceFields();
     return;

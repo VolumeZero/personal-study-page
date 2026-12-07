@@ -100,6 +100,23 @@
         </div>
       </form>
     </dialog>
+    <dialog id="quiz-edit-dialog" class="form-dialog quiz-edit-dialog">
+      <form id="quiz-edit-form">
+        <div class="dialog-heading">
+          <div><span class="eyebrow">QUIZ EDITOR</span><h2>Edit quiz</h2></div>
+          <button type="button" class="icon-button" data-close-dialog aria-label="Close">×</button>
+        </div>
+        <label>Quiz title<input name="title" required maxlength="120"></label>
+        <label>Description <span class="optional">(optional)</span><textarea name="description" rows="2" maxlength="500"></textarea></label>
+        <div id="quiz-editor-questions" class="quiz-editor-questions"></div>
+        <button type="button" class="button button-quiet" data-add-quiz-question>＋ Add question</button>
+        <p class="form-hint">Saving changes clears this quiz’s saved best result.</p>
+        <div class="dialog-actions">
+          <button type="button" class="button button-quiet" data-close-dialog>Cancel</button>
+          <button type="submit" class="button button-primary">Save quiz <span>↗</span></button>
+        </div>
+      </form>
+    </dialog>
     <dialog id="class-dialog" class="form-dialog">
       <form id="class-form">
         <div class="dialog-heading">

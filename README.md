@@ -26,6 +26,7 @@ docker compose down
 - Assign each class a color so its events are easy to tell apart.
 - Practice the built-in cabling safety quiz, which is stored in SQLite.
 - Import other quizzes as JSON, assign them to a class on import, and change that class later.
+- Edit quiz titles, question wording, options, answers, and review notes in Quiz Lab; questions can be added or removed.
 - Best quiz results are saved in SQLite and can be reviewed from each quiz card after completing a practice run.
 - Filter quizzes by class, delete individual quizzes, or delete all quizzes assigned to a class.
 - Deleting a class also removes its assignments, calendar events, and assigned quizzes.
