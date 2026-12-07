@@ -34,6 +34,7 @@ docker compose down
 - Export any quiz as an individual JSON file from its quiz card.
 - Choose a color palette in Settings; the preference is saved in your browser.
 - Write and preview Markdown notes in folders, stored as ordinary `.md` files.
+- Browse and jump between note headings with the desktop outline panel.
 - Classes, assignments, and imported quizzes are stored in SQLite in the project’s
   mounted `data/` directory.
 
@@ -59,13 +60,16 @@ JSON) and `backend/` (the Python API server and its Dockerfile).
 
 Open **Notes** in Fieldnotes to create folders and Markdown files. The editor
 formats text inline as you write, with a toolbar for headings, emphasis, lists,
-links, quotes, and code. Press **Ctrl+S** (or **Cmd+S** on Mac) to save, or use
-the **Save** button. On wide screens, Notes uses the available page width; use
+links, quotes, and code. Press **Ctrl+Z** to undo and **Ctrl+Y** to redo edits.
+Press **Ctrl+S** (or **Cmd+S** on Mac) to save, or use the **Save** button. On
+wide screens, Notes uses the available page width; use
 the close control in the file browser header to expand the editor, then use
 **Show files** in the editor to bring the browser back. The **Refresh** button
 reloads notes after you edit them in another app. Search looks for all entered
 keywords in notes beneath the currently selected folder, including its
-subfolders.
+subfolders. Delete notes or folders from the file browser; deleting a folder
+also permanently deletes everything inside it after confirmation. Notes scroll
+areas use a theme-matched custom scrollbar.
 
 Notes are stored as ordinary `.md` files in the host folder `./notes/`, bind
 mounted into the container at `/notes`. You can open, copy, back up, and sync

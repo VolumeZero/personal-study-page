@@ -5,6 +5,7 @@ import json
 import logging
 import os
 import re
+import shutil
 import sqlite3
 import threading
 import time
@@ -1250,6 +1251,29 @@ class FieldnotesHandler(SimpleHTTPRequestHandler):
             except sqlite3.Error:
                 logging.exception("Could not delete calendar event.")
                 self.send_json(500, {"error": "Could not delete calendar event."})
+            return
+        if path.path in ("/api/notes/file", "/api/notes/folder"):
+            relative_path = parse_qs(path.query).get("path", [""])[0]
+            try:
+                target = notes_path(relative_path)
+                if path.path == "/api/notes/file":
+                    if target.suffix.lower() != ".md" or not target.is_file():
+                        self.send_json(404, {"error": "Markdown note not found."})
+                        return
+                    target.unlink()
+                else:
+                    if not target.is_dir():
+                        self.send_json(404, {"error": "Notes folder not found."})
+                        return
+                    shutil.rmtree(target)
+                self.send_json(200, {"ok": True})
+            except ValueError as error:
+                self.send_json(400, {"error": str(error)})
+            except FileNotFoundError:
+                self.send_json(404, {"error": "The selected note or folder was not found."})
+            except OSError:
+                logging.exception("Could not delete a Markdown note or folder.")
+                self.send_json(500, {"error": "Could not delete the Markdown note or folder."})
             return
         self.send_error(404)
 
