@@ -52,6 +52,54 @@
       </main>
     </div>
     <div id="toast" class="toast" role="status" aria-live="polite"></div>
+    <dialog id="confirm-dialog" class="form-dialog confirm-dialog" aria-labelledby="confirm-dialog-title" aria-describedby="confirm-dialog-message">
+      <form method="dialog">
+        <div class="dialog-heading">
+          <div><span class="eyebrow">PLEASE CONFIRM</span><h2 id="confirm-dialog-title">Confirm action</h2></div>
+          <button type="submit" class="icon-button" value="cancel" aria-label="Cancel">×</button>
+        </div>
+        <p id="confirm-dialog-message" class="confirm-dialog-message"></p>
+        <div class="dialog-actions">
+          <button type="submit" class="button button-quiet" value="cancel" autofocus>Cancel</button>
+          <button id="confirm-dialog-action" type="submit" class="button button-danger" value="confirm">Confirm</button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="quiz-help-dialog" class="form-dialog quiz-help-dialog">
+      <div class="dialog-heading">
+        <div><span class="eyebrow">QUIZ LAB GUIDE</span><h2>Create and add a quiz</h2></div>
+        <button type="button" class="icon-button" data-close-dialog aria-label="Close">×</button>
+      </div>
+      <ol class="quiz-help-steps">
+        <li><strong>Give the AI the instructions and source.</strong> Open or download <a href="/AI.md" target="_blank" rel="noopener">AI.md</a>, then provide it to your AI along with the PDF, worksheet, or notes you want to study.</li>
+        <li><strong>Ask for a Fieldnotes quiz.</strong> For example: <span class="quiz-help-prompt">“Follow AI.md to turn the attached study material into a Fieldnotes quiz. Keep the question order, mark uncertain answers for self-review, and return only valid quiz JSON.”</span></li>
+        <li><strong>Save the JSON file.</strong> Save or download the quiz as a <code>.json</code> file somewhere you can find it. No special folder is required.</li>
+        <li><strong>Import it here.</strong> Open the quiz import dialog, choose a class and the JSON file, then confirm with <em>Import quiz</em>. It is saved to the app’s SQLite database; there’s no need to copy it into the project.</li>
+      </ol>
+      <div class="dialog-actions">
+        <a class="button button-quiet" href="/AI.md" download="AI.md">Download AI.md</a>
+        <button type="button" class="button button-primary" data-close-dialog>Got it</button>
+      </div>
+    </dialog>
+    <dialog id="quiz-import-dialog" class="form-dialog quiz-import-dialog">
+      <form id="quiz-import-form">
+        <div class="dialog-heading">
+          <div><span class="eyebrow">QUIZ LIBRARY</span><h2>Bring in another quiz</h2></div>
+          <button type="button" class="icon-button" data-close-dialog aria-label="Close">×</button>
+        </div>
+        <label>Assign to class<select name="classId"><option value="">Unassigned</option></select></label>
+        <div class="quiz-import-file-picker">
+          <label class="button button-quiet button-small" for="quiz-file">Choose JSON file <span>↗</span></label>
+          <input id="quiz-file" name="file" class="file-input" type="file" accept=".json,application/json">
+          <span id="quiz-file-name" class="quiz-import-file-name" aria-live="polite">No JSON file selected</span>
+        </div>
+        <div class="dialog-actions">
+          <button type="button" class="button button-quiet button-small" data-quiz-help>JSON creation guide</button>
+          <button type="button" class="button button-quiet" data-close-dialog>Cancel</button>
+          <button id="quiz-import-confirm" class="button button-primary" type="submit" disabled>Import quiz <span>↗</span></button>
+        </div>
+      </form>
+    </dialog>
     <dialog id="class-dialog" class="form-dialog">
       <form id="class-form">
         <div class="dialog-heading">

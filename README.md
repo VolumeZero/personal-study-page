@@ -24,10 +24,12 @@ docker compose down
 - View assignment due dates and class events in a month calendar.
 - Add timed lectures, labs, exams, and other events; set events to repeat weekly.
 - Assign each class a color so its events are easy to tell apart.
-- Practice the cabling safety quiz included in `frontend/data/cabling-safety-quiz-2026.json`.
+- Practice the built-in cabling safety quiz, which is stored in SQLite.
 - Import other quizzes as JSON, assign them to a class on import, and change that class later.
+- Filter quizzes by class, delete individual quizzes, or delete all quizzes assigned to a class.
+- Deleting a class also removes its assignments, calendar events, and assigned quizzes.
 - The overview features a stable daily quiz pick from the quiz library.
-- Export the included quiz JSON.
+- Export the built-in quiz as JSON.
 - Choose a color palette in Settings; the preference is saved in your browser.
 - Write and preview Markdown notes in folders, stored as ordinary `.md` files.
 - Classes, assignments, and imported quizzes are stored in SQLite in the project’s
@@ -38,6 +40,10 @@ SQLite file is `./data/fieldnotes.sqlite3` on the host and
 `/data/fieldnotes.sqlite3` in the container. Data survives container rebuilds
 and `docker compose down`. Back it up by copying the database file; removing it
 deletes the saved workspace.
+
+The built-in cabling quiz is added to SQLite automatically if it is not already
+there. Imported quizzes are also stored in SQLite; JSON files are only needed as
+files you select when importing or exporting.
 
 Open **Calendar** to move between months, see assignment due dates, and add or
 edit class events. Events have a start and end time and can repeat weekly; an
@@ -100,16 +106,14 @@ against your lecture notes or instructor.
    > a Fieldnotes quiz. Preserve the questions and their order. Mark uncertain
    > answers for manual review. Return only the quiz JSON.
 
-2. Save the generated file as
-   `frontend/data/<descriptive-quiz-name>.json`. If your AI can edit this
-   workspace, ask it to create the file at that path. Keep the existing
-   `cabling-safety-quiz-2026.json` file unchanged.
-3. In Fieldnotes, open **Quiz lab**, choose **Import JSON**, select the file from
-   `frontend/data/`, and assign it to the correct class before importing.
+2. Save or download the generated quiz as a `.json` file somewhere you can find
+   it. There is no required folder and it does not need to be added to the project.
+3. In Fieldnotes, open **Quiz lab** and press **Import quiz**. Choose the class
+   and JSON file in the dialog, then press **Import quiz** to confirm.
 
 The app validates and saves imported quizzes in SQLite at
-`data/fieldnotes.sqlite3`. Merely placing a JSON file in `frontend/data/` does
-not import it; use **Import JSON** to add it to your workspace.
+`data/fieldnotes.sqlite3`. The JSON file can stay anywhere on your device;
+selecting it in Quiz Lab imports it to your workspace.
 
 ## Quiz JSON format
 

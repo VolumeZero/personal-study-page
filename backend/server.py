@@ -17,7 +17,10 @@ from urllib.parse import parse_qs, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from default_quiz import DEFAULT_QUIZ
+
 WEB_ROOT = Path(__file__).resolve().parent.parent / "frontend"
+AI_INSTRUCTIONS_PATH = WEB_ROOT.parent / "AI.md"
 DATABASE_PATH = Path(os.environ.get("DATABASE_PATH", "/data/fieldnotes.sqlite3"))
 NOTES_ROOT = Path(os.environ.get("NOTES_PATH", "/notes")).resolve()
 VAPID_PRIVATE_KEY_PATH = Path(
@@ -315,6 +318,10 @@ def initialize_database():
                 quiz_id TEXT PRIMARY KEY,
                 class_id TEXT REFERENCES classes(id) ON DELETE SET NULL
             );
+            CREATE TABLE IF NOT EXISTS app_metadata (
+                name TEXT PRIMARY KEY,
+                value TEXT NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS calendar_events (
                 id TEXT PRIMARY KEY,
                 title TEXT NOT NULL,
@@ -337,6 +344,25 @@ def initialize_database():
                 connection.execute(
                     "ALTER TABLE classes ADD COLUMN color TEXT NOT NULL DEFAULT ''"
                 )
+        seeded_default_quiz = connection.execute(
+            "SELECT 1 FROM app_metadata WHERE name = ?",
+            ("default_cabling_quiz_seeded",),
+        ).fetchone()
+        if not seeded_default_quiz:
+            with connection:
+                connection.execute(
+                    "INSERT OR IGNORE INTO quizzes (id, data) VALUES (?, ?)",
+                    (
+                        DEFAULT_QUIZ["id"],
+                        json.dumps(DEFAULT_QUIZ, ensure_ascii=False),
+                    ),
+                )
+                connection.execute(
+                    "INSERT INTO app_metadata (name, value) VALUES (?, ?)",
+                    ("default_cabling_quiz_seeded", "1"),
+                )
+
+
 def read_workspace():
     with closing(connect_database()) as connection:
         classes = [
@@ -1093,6 +1119,21 @@ class FieldnotesHandler(SimpleHTTPRequestHandler):
             except sqlite3.Error:
                 logging.exception("Could not read calendar events.")
                 self.send_json(500, {"error": "Could not read calendar events."})
+            return
+        if path == "/AI.md":
+            try:
+                body = AI_INSTRUCTIONS_PATH.read_bytes()
+            except OSError:
+                logging.exception("Could not read the quiz AI instructions.")
+                self.send_json(404, {"error": "Quiz AI instructions are unavailable."})
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "text/markdown; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.end_headers()
+            self.wfile.write(body)
             return
         if path == "/health":
             body = b"ok\n"

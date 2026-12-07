@@ -1,3 +1,8 @@
+import json
+
+
+DEFAULT_QUIZ = json.loads(
+    r'''
 {
   "id": "cabling-safety-2026",
   "title": "Cabling Industry & Workplace Safety",
@@ -122,3 +127,5 @@
     }
   ]
 }
+'''
+)

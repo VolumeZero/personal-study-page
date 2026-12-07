@@ -18,6 +18,7 @@ let calendarDate = new Date();
 let calendarEvents = [];
 let calendarRequestId = 0;
 let quizLibrary = [];
+let quizClassFilter = "all";
 let activeQuiz = null;
 let quizIndex = 0;
 let quizAnswers = [];
@@ -142,6 +143,7 @@ async function persistWorkspace() {
   if (await saveWorkspace()) return true;
   try {
     workspace = await readServerWorkspace();
+    quizLibrary = workspace.quizzes.filter(validateQuiz);
     render();
   } catch (error) {
     console.error("Could not reload the server workspace after a failed save.", error);
@@ -668,16 +670,96 @@ function renderAssignments() {
 }
 
 function renderQuizzes() {
-  const cards = quizLibrary.map((quiz) => {
+  if (quizClassFilter !== "all" && quizClassFilter !== "unassigned"
+    && !workspace.classes.some((item) => item.id === quizClassFilter)) {
+    quizClassFilter = "all";
+  }
+  const filterOptions = [
+    `<option value="all" ${quizClassFilter === "all" ? "selected" : ""}>All classes</option>`,
+    `<option value="unassigned" ${quizClassFilter === "unassigned" ? "selected" : ""}>Unassigned</option>`,
+    ...workspace.classes.map((item) => `<option value="${escapeHtml(item.id)}" ${quizClassFilter === item.id ? "selected" : ""}>${escapeHtml(item.name)}</option>`)
+  ].join("");
+  const filteredQuizzes = quizLibrary.filter((quiz) => {
+    const assignedClass = workspace.quizClasses[quiz.id] ?? "";
+    if (quizClassFilter === "all") return true;
+    if (quizClassFilter === "unassigned") return !assignedClass;
+    return assignedClass === quizClassFilter;
+  });
+  const cards = filteredQuizzes.map((quiz) => {
     const assignedClass = workspace.quizClasses[quiz.id] ?? "";
     const badgeLabel = workspace.classes.find((item) => item.id === assignedClass)?.name || quiz.category || "Practice quiz";
     const classOptions = workspace.classes.map((item) => `<option value="${escapeHtml(item.id)}" ${assignedClass === item.id ? "selected" : ""}>${escapeHtml(item.name)}</option>`).join("");
-    return `<article class="quiz-card"><div class="quiz-tag">${escapeHtml(badgeLabel)}</div><h3>${escapeHtml(quiz.title)}</h3><p>${escapeHtml(quiz.description || "A quick practice session to help it stick.")}</p><div class="quiz-meta"><span>${quiz.questions.length} QUESTIONS</span><span>·</span><span>SELF-PACED</span></div><div class="quiz-assignment"><label>Class<select data-quiz-class="${escapeHtml(quiz.id)}"><option value="">Unassigned</option>${classOptions}</select></label></div><button class="button button-primary button-small" data-start-quiz="${escapeHtml(quiz.id)}">Start practice <span>↗</span></button>${quiz.answerKeyNote ? `<div class="quiz-warning">${escapeHtml(quiz.answerKeyNote)}</div>` : ""}</article>`;
+    return `<article class="quiz-card"><div class="quiz-tag">${escapeHtml(badgeLabel)}</div><h3>${escapeHtml(quiz.title)}</h3><p>${escapeHtml(quiz.description || "A quick practice session to help it stick.")}</p><div class="quiz-meta"><span>${quiz.questions.length} QUESTIONS</span><span>·</span><span>SELF-PACED</span></div><div class="quiz-assignment"><label>Class<select data-quiz-class="${escapeHtml(quiz.id)}"><option value="">Unassigned</option>${classOptions}</select></label></div><div class="quiz-card-actions"><button class="button button-primary button-small" data-start-quiz="${escapeHtml(quiz.id)}">Start practice <span>↗</span></button><button class="button button-danger button-small" data-delete-quiz="${escapeHtml(quiz.id)}" aria-label="Delete ${escapeHtml(quiz.title)}">Delete</button></div>${quiz.answerKeyNote ? `<div class="quiz-warning">${escapeHtml(quiz.answerKeyNote)}</div>` : ""}</article>`;
   }).join("");
-  const importClassOptions = workspace.classes.map((item) => `<option value="${escapeHtml(item.id)}">${escapeHtml(item.name)}</option>`).join("");
-  app.innerHTML = `${pageHeading("PRACTICE MAKES IT STICK", "Quiz lab.", "Low-pressure practice to help the ideas click.", `<button class="button button-quiet" data-export-quiz>↓ Export quiz JSON</button>`)}
-    <div class="quiz-grid">${cards || `<div class="section-card empty-state">No quizzes available. Import a quiz JSON file below.</div>`}</div>
-    <div class="import-panel"><div><strong>Bring in another quiz</strong>Choose which class this quiz belongs to. You can change this later.</div><div class="import-controls"><label>Assign to class<select id="quiz-import-class"><option value="">Unassigned</option>${importClassOptions}</select></label><label class="button button-quiet button-small" for="quiz-file">Choose JSON file <span>↗</span></label><input id="quiz-file" class="file-input" type="file" accept=".json,application/json"></div></div>`;
+  const filteredClass = workspace.classes.find((item) => item.id === quizClassFilter);
+  const filteredClassQuizzes = filteredClass
+    ? quizLibrary.filter((quiz) => workspace.quizClasses[quiz.id] === filteredClass.id)
+    : [];
+  const bulkDeleteButton = filteredClass && filteredClassQuizzes.length
+    ? `<button class="button button-danger button-small" type="button" data-delete-class-quizzes="${escapeHtml(filteredClass.id)}">Delete all ${filteredClassQuizzes.length} ${filteredClassQuizzes.length === 1 ? "quiz" : "quizzes"} for ${escapeHtml(filteredClass.name)}</button>`
+    : "";
+  const emptyMessage = quizLibrary.length
+    ? "No quizzes match this class category."
+    : "No quizzes available. Import a quiz JSON file below.";
+  const actions = `<div class="quiz-page-actions"><button class="button button-quiet" type="button" data-quiz-help>How to create & add a quiz</button><button class="button button-quiet" data-export-quiz>↓ Export quiz JSON</button></div>`;
+  app.innerHTML = `${pageHeading("PRACTICE MAKES IT STICK", "Quiz lab.", "Low-pressure practice to help the ideas click.", actions)}
+    <div class="quiz-filter-bar"><label>Class category<select id="quiz-class-filter">${filterOptions}</select></label>${bulkDeleteButton}</div>
+    <div class="quiz-grid">${cards || `<div class="section-card empty-state">${emptyMessage}</div>`}</div>
+    <div class="import-panel"><div><strong>Bring in another quiz</strong>Choose a class and JSON file to add a quiz to your library.</div><button class="button button-quiet button-small" type="button" data-open-quiz-import>Import quiz <span>↗</span></button></div>`;
+}
+
+function openQuizImportDialog() {
+  const form = document.querySelector("#quiz-import-form");
+  form.reset();
+  form.elements.classId.innerHTML = `<option value="">Unassigned</option>${workspace.classes.map((item) => `<option value="${escapeHtml(item.id)}">${escapeHtml(item.name)}</option>`).join("")}`;
+  document.querySelector("#quiz-file-name").textContent = "No JSON file selected";
+  document.querySelector("#quiz-import-confirm").disabled = true;
+  document.querySelector("#quiz-import-dialog").showModal();
+}
+
+async function importQuiz(form) {
+  const file = form.elements.file.files?.[0];
+  if (!file) return;
+  try {
+    const quiz = JSON.parse(await file.text());
+    if (!validateQuiz(quiz)) throw new Error("This file is not a valid Fieldnotes quiz. Check the quiz JSON format.");
+    quiz.id = quiz.id || makeId();
+    if (quizLibrary.some((item) => item.id === quiz.id)) quiz.id = makeId();
+    const classId = form.elements.classId.value;
+    workspace.quizzes.push(quiz);
+    if (classId) workspace.quizClasses[quiz.id] = classId;
+    if (!await persistWorkspace()) return;
+    quizLibrary.push(quiz);
+    form.closest("dialog").close();
+    renderQuizzes();
+    showToast("Quiz imported and saved to your server.");
+  } catch (error) {
+    console.error("Quiz import failed.", error);
+    showToast(error instanceof SyntaxError ? "That file is not valid JSON." : error.message);
+  }
+}
+
+function confirmAction(title, message, actionLabel) {
+  const dialog = document.querySelector("#confirm-dialog");
+  dialog.querySelector("#confirm-dialog-title").textContent = title;
+  dialog.querySelector("#confirm-dialog-message").textContent = message;
+  dialog.querySelector("#confirm-dialog-action").textContent = actionLabel;
+  dialog.returnValue = "";
+  return new Promise((resolve) => {
+    dialog.addEventListener("close", () => resolve(dialog.returnValue === "confirm"), { once: true });
+    dialog.showModal();
+  });
+}
+
+async function deleteQuizzes(quizIds, confirmation, title = "Delete quizzes?") {
+  const ids = new Set(quizIds);
+  if (!ids.size || !await confirmAction(title, confirmation, "Delete")) return;
+  workspace.quizzes = workspace.quizzes.filter((quiz) => !ids.has(quiz.id));
+  for (const id of ids) delete workspace.quizClasses[id];
+  if (!await persistWorkspace()) return;
+  quizLibrary = workspace.quizzes.filter(validateQuiz);
+  renderQuizzes();
+  showToast(`${ids.size} ${ids.size === 1 ? "quiz" : "quizzes"} deleted.`);
 }
 
 function applyTheme(themeId) {
@@ -881,19 +963,8 @@ function validateQuiz(quiz) {
 }
 
 async function loadQuizLibrary() {
-  try {
-    const response = await fetch("/data/cabling-safety-quiz-2026.json");
-    if (!response.ok) throw new Error(`Quiz file request failed with status ${response.status}.`);
-    const builtIn = await response.json();
-    if (!validateQuiz(builtIn)) throw new Error("The included quiz JSON does not match the expected format.");
-    quizLibrary = [builtIn, ...workspace.quizzes.filter(validateQuiz)];
-    render();
-  } catch (error) {
-    console.error("Could not load quiz library.", error);
-    showToast("The included quiz could not be loaded. Check the app files and refresh.");
-    quizLibrary = workspace.quizzes.filter(validateQuiz);
-    render();
-  }
+  quizLibrary = workspace.quizzes.filter(validateQuiz);
+  render();
 }
 
 function startQuiz(quizId) {
@@ -963,7 +1034,7 @@ document.addEventListener("click", async (event) => {
   }
   if (target.hasAttribute("data-delete-calendar-event")) {
     const eventId = document.querySelector("#calendar-event-form").elements.id.value;
-    if (eventId && window.confirm("Delete this calendar event and all its weekly occurrences?")) {
+    if (eventId && await confirmAction("Delete calendar event?", "Delete this event and all its weekly occurrences? This cannot be undone.", "Delete event")) {
       await deleteCalendarEvent(eventId);
     }
     return;
@@ -1019,19 +1090,54 @@ document.addEventListener("click", async (event) => {
     setPage(target.dataset.view);
   }
   if (target.hasAttribute("data-add-class")) openClassDialog();
+  if (target.hasAttribute("data-quiz-help")) {
+    document.querySelector("#quiz-help-dialog").showModal();
+  }
+  if (target.hasAttribute("data-open-quiz-import")) openQuizImportDialog();
   if (target.dataset.editClass) openClassDialog(workspace.classes.find((item) => item.id === target.dataset.editClass));
   if (target.dataset.deleteClass) {
     const item = workspace.classes.find((existing) => existing.id === target.dataset.deleteClass);
-    if (item && window.confirm(`Delete "${item.name}" and its assignments?`)) {
-      workspace.classes = workspace.classes.filter((existing) => existing.id !== item.id);
-      workspace.assignments = workspace.assignments.filter((assignment) => assignment.classId !== item.id);
-      for (const [quizId, classId] of Object.entries(workspace.quizClasses)) {
-        if (classId === item.id) delete workspace.quizClasses[quizId];
-      }
-      if (!await persistWorkspace()) return;
-      render();
-      showToast("Class and its assignments removed.");
+    if (!item) return;
+    const classQuizIds = workspace.quizzes
+      .filter((quiz) => workspace.quizClasses[quiz.id] === item.id)
+      .map((quiz) => quiz.id);
+    const quizCount = classQuizIds.length;
+    const quizLabel = `${quizCount} assigned ${quizCount === 1 ? "quiz" : "quizzes"}`;
+    if (!await confirmAction("Delete class?", `Delete "${item.name}" and its assignments, calendar events, and ${quizLabel}? This cannot be undone.`, "Delete class")) return;
+    const quizIds = new Set(classQuizIds);
+    workspace.classes = workspace.classes.filter((existing) => existing.id !== item.id);
+    workspace.assignments = workspace.assignments.filter((assignment) => assignment.classId !== item.id);
+    workspace.quizzes = workspace.quizzes.filter((quiz) => !quizIds.has(quiz.id));
+    for (const [quizId, classId] of Object.entries(workspace.quizClasses)) {
+      if (classId === item.id) delete workspace.quizClasses[quizId];
     }
+    if (quizClassFilter === item.id) quizClassFilter = "all";
+    if (!await persistWorkspace()) return;
+    quizLibrary = workspace.quizzes.filter(validateQuiz);
+    render();
+    showToast("Class and its related items removed.");
+    return;
+  }
+  if (target.dataset.deleteQuiz) {
+    const quiz = quizLibrary.find((item) => item.id === target.dataset.deleteQuiz);
+    if (quiz) await deleteQuizzes([quiz.id], `Delete "${quiz.title}"? This cannot be undone.`, "Delete quiz?");
+    return;
+  }
+  if (target.dataset.deleteClassQuizzes) {
+    const item = workspace.classes.find((existing) => existing.id === target.dataset.deleteClassQuizzes);
+    if (!item) return;
+    const quizIds = workspace.quizzes
+      .filter((quiz) => workspace.quizClasses[quiz.id] === item.id)
+      .map((quiz) => quiz.id);
+    const quizCount = quizIds.length;
+    if (quizCount) {
+      await deleteQuizzes(
+        quizIds,
+        `Delete all ${quizCount} ${quizCount === 1 ? "quiz" : "quizzes"} assigned to "${item.name}"? This cannot be undone.`,
+        "Delete quizzes?"
+      );
+    }
+    return;
   }
   if (target.hasAttribute("data-add-assignment")) openAssignmentDialog();
   if (target.hasAttribute("data-close-dialog")) target.closest("dialog").close();
@@ -1073,6 +1179,11 @@ document.addEventListener("click", async (event) => {
 });
 
 document.addEventListener("submit", async (event) => {
+  if (event.target.matches("#quiz-import-form")) {
+    event.preventDefault();
+    await importQuiz(event.target);
+    return;
+  }
   if (event.target.matches("#calendar-event-form")) {
     event.preventDefault();
     await saveCalendarEvent(event.target);
@@ -1159,6 +1270,11 @@ document.addEventListener("change", async (event) => {
     updateRecurrenceFields();
     return;
   }
+  if (event.target.id === "quiz-class-filter") {
+    quizClassFilter = event.target.value;
+    renderQuizzes();
+    return;
+  }
   if (event.target.matches("[data-quiz-class]")) {
     const quizId = event.target.dataset.quizClass;
     if (event.target.value) workspace.quizClasses[quizId] = event.target.value;
@@ -1169,27 +1285,9 @@ document.addEventListener("change", async (event) => {
     return;
   }
   if (event.target.id !== "quiz-file") return;
-  const input = event.target;
-  const file = input.files?.[0];
-  if (!file) return;
-  try {
-    const quiz = JSON.parse(await file.text());
-    if (!validateQuiz(quiz)) throw new Error("This file is not a valid Fieldnotes quiz. Check the quiz JSON format.");
-    quiz.id = quiz.id || makeId();
-    if (quizLibrary.some((item) => item.id === quiz.id)) quiz.id = makeId();
-    const classId = document.querySelector("#quiz-import-class")?.value ?? "";
-    workspace.quizzes.push(quiz);
-    if (classId) workspace.quizClasses[quiz.id] = classId;
-    if (!await persistWorkspace()) return;
-    quizLibrary.push(quiz);
-    renderQuizzes();
-    showToast("Quiz imported and saved to your server.");
-  } catch (error) {
-    console.error("Quiz import failed.", error);
-    showToast(error instanceof SyntaxError ? "That file is not valid JSON." : error.message);
-  } finally {
-    input.value = "";
-  }
+  const file = event.target.files?.[0];
+  document.querySelector("#quiz-file-name").textContent = file?.name || "No JSON file selected";
+  document.querySelector("#quiz-import-confirm").disabled = !file;
 });
 
 async function initialize() {

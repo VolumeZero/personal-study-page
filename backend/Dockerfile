@@ -10,7 +10,8 @@ FROM python:3.13-alpine
 
 WORKDIR /app
 ENV PYTHONDONTWRITEBYTECODE=1
-COPY backend/server.py ./backend/server.py
+COPY backend/server.py backend/default_quiz.py ./backend/
+COPY AI.md ./AI.md
 COPY frontend ./frontend
 COPY --from=frontend-build /build/frontend/notes-editor.bundle.js ./frontend/notes-editor.bundle.js
 
