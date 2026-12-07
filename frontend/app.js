@@ -406,7 +406,7 @@ function renderNotesWorkspace() {
               <button class="note-toolbar-button" type="button" data-note-command="orderedList" aria-label="Numbered list">1. List</button>
               <button class="note-toolbar-button" type="button" data-note-command="blockquote" aria-label="Blockquote">Quote</button>
               <button class="note-toolbar-button" type="button" data-note-command="code" aria-label="Inline code">Code</button>
-              <span class="note-paste-hint">Paste with Ctrl+V · drag image corners to resize</span>
+              <button class="text-button" data-export-note>↓ Export note.md</button>
               <button class="text-button" data-refresh-notes>↻ Refresh</button>
               <button class="text-button" data-save-note>Save</button>
               <span class="note-save-status" id="note-save-status" role="status">Saved</span>
@@ -749,6 +749,20 @@ async function saveActiveNote() {
   } finally {
     noteSavePromise = null;
   }
+}
+
+async function downloadActiveNote() {
+  if (!activeNotePath || !await saveActiveNote()) return;
+  const filename = activeNotePath.split("/").pop() || "note.md";
+  const blob = new Blob([activeNoteContent], { type: "text/markdown;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 function pageHeading(kicker, title, description, action = "") {
@@ -1477,6 +1491,10 @@ document.addEventListener("click", async (event) => {
     return;
   }
   if (target.dataset.noteCommand) runNoteCommand(target.dataset.noteCommand);
+  if (target.hasAttribute("data-export-note")) {
+    await downloadActiveNote();
+    return;
+  }
   if (target.hasAttribute("data-save-note")) await saveActiveNote();
   if (target.dataset.themeOption) {
     const theme = THEME_PALETTES.find((option) => option.id === target.dataset.themeOption);

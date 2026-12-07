@@ -35,7 +35,7 @@ docker compose down
 - The overview features a stable daily quiz pick from the quiz library.
 - Export any quiz as an individual JSON file from its quiz card.
 - Choose from 15 color palettes in Settings; the preference is saved in your browser.
-- Write and preview Markdown notes in folders, stored as ordinary `.md` files. Paste images into a note, resize them by dragging their corners, and keep the image files stored with the notes.
+- Write and preview Markdown notes in folders, stored as ordinary `.md` files. Export any note as a `.md` file. Paste images into a note, resize them by dragging their corners, and keep the image files stored with the notes.
 - Browse and jump between note headings with the desktop outline panel.
 - Classes, assignments, and imported quizzes are stored in SQLite in the project’s
   mounted `data/` directory.
