@@ -67,7 +67,9 @@ the close control in the file browser header to expand the editor, then use
 **Show files** in the editor to bring the browser back. The **Refresh** button
 reloads notes after you edit them in another app. Search looks for all entered
 keywords in notes beneath the currently selected folder, including its
-subfolders. Delete notes or folders from the file browser; deleting a folder
+subfolders. Creating a class also creates a matching top-level notes folder;
+slashes in class names appear as hyphens in folder names. Class names must be
+unique, ignoring case. Delete notes or folders from the file browser; deleting a folder
 also permanently deletes everything inside it after confirmation. Notes scroll
 areas use a theme-matched custom scrollbar.
 

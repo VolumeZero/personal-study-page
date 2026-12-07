@@ -70,6 +70,14 @@ def notes_path(relative_path, allow_root=False):
     return target
 
 
+def class_notes_folder_name(class_name):
+    folder_name = re.sub(r"[\\/\x00-\x1f]+", " - ", class_name)
+    folder_name = re.sub(r"\s+", " ", folder_name).strip()
+    if not folder_name or folder_name in (".", ".."):
+        raise ValueError("Class name must be suitable for a notes folder.")
+    return folder_name
+
+
 def list_notes():
     folders = []
     files = []
@@ -437,6 +445,8 @@ def validate_workspace(data):
     if not isinstance(best_quiz_results, dict):
         raise ValueError("bestQuizResults must be an object.")
     class_ids = set()
+    class_names = set()
+    class_folder_names = set()
     assignment_ids = set()
     quiz_ids = set()
 
@@ -444,7 +454,15 @@ def validate_workspace(data):
         if not isinstance(item, dict):
             raise ValueError("Each class must be an object.")
         class_id = required_text(item.get("id"), "Class id")
-        required_text(item.get("name"), "Class name")
+        name = required_text(item.get("name"), "Class name")
+        normalized_name = name.strip().lower()
+        if normalized_name in class_names:
+            raise ValueError("Class names must be unique, ignoring case.")
+        class_names.add(normalized_name)
+        normalized_folder_name = class_notes_folder_name(name).lower()
+        if normalized_folder_name in class_folder_names:
+            raise ValueError("Class names must map to unique notes folders.")
+        class_folder_names.add(normalized_folder_name)
         required_text(item.get("instructor", ""), "Instructor", allow_empty=True)
         required_text(item.get("details", ""), "Class details", allow_empty=True)
         color = item.get("color", "")
@@ -1337,12 +1355,35 @@ class FieldnotesHandler(SimpleHTTPRequestHandler):
             return
 
         connection = connect_database()
+        created_note_folders = []
+
+        def cleanup_created_note_folders():
+            for folder in reversed(created_note_folders):
+                try:
+                    folder.rmdir()
+                except OSError:
+                    logging.warning(
+                        "Could not remove a newly created class notes folder after workspace save failed.",
+                        exc_info=True,
+                    )
+
         try:
             with connection:
                 existing_class_ids = {
                     row["id"] for row in connection.execute("SELECT id FROM classes")
                 }
                 incoming_class_ids = {item["id"] for item in data["classes"]}
+                for item in data["classes"]:
+                    if item["id"] in existing_class_ids:
+                        continue
+                    folder = notes_path(class_notes_folder_name(item["name"]))
+                    try:
+                        folder.mkdir()
+                    except FileExistsError:
+                        if folder.is_dir():
+                            continue
+                        raise
+                    created_note_folders.append(folder)
                 connection.execute("DELETE FROM assignments")
                 connection.execute("DELETE FROM quizzes")
                 connection.execute("DELETE FROM quiz_classes")
@@ -1392,7 +1433,21 @@ class FieldnotesHandler(SimpleHTTPRequestHandler):
                         for quiz_id, result in data.get("bestQuizResults", {}).items()
                     ],
                 )
+        except FileExistsError:
+            cleanup_created_note_folders()
+            self.send_json(409, {"error": "A file already exists with a new class notes folder name."})
+            return
+        except ValueError as error:
+            cleanup_created_note_folders()
+            self.send_json(409, {"error": str(error)})
+            return
+        except OSError:
+            cleanup_created_note_folders()
+            logging.exception("Could not create a notes folder for a new class.")
+            self.send_json(500, {"error": "Could not create a notes folder for a new class."})
+            return
         except sqlite3.Error:
+            cleanup_created_note_folders()
             logging.exception("Could not save the SQLite workspace.")
             self.send_json(500, {"error": "Could not save the workspace database."})
             return

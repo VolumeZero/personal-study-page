@@ -138,11 +138,12 @@ async function saveWorkspace() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(workspace)
     });
-    if (!response.ok) throw new Error(`Workspace save failed with status ${response.status}.`);
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || `Workspace save failed with status ${response.status}.`);
     return true;
   } catch (error) {
     console.error("Could not save workspace data to the server.", error);
-    showToast("Your changes could not be saved to the server. Check your connection and try again.");
+    showToast(error.message || "Your changes could not be saved to the server. Check your connection and try again.");
     return false;
   }
 }
@@ -1600,6 +1601,14 @@ document.querySelector("#class-form").addEventListener("submit", async (event) =
     details: form.elements.details.value.trim()
   };
   if (!item.name) return;
+  const duplicateClass = workspace.classes.find((existing) => (
+    existing.id !== id && existing.name.trim().toLowerCase() === item.name.toLowerCase()
+  ));
+  if (duplicateClass) {
+    showToast(`A class named "${duplicateClass.name}" already exists.`);
+    form.elements.name.focus();
+    return;
+  }
   if (id) workspace.classes = workspace.classes.map((existing) => existing.id === id ? item : existing);
   else workspace.classes.push(item);
   if (!await persistWorkspace()) return;
