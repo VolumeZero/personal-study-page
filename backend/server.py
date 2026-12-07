@@ -317,7 +317,9 @@ def initialize_database():
                 title TEXT NOT NULL,
                 class_id TEXT NOT NULL REFERENCES classes(id) ON DELETE CASCADE,
                 due_date TEXT NOT NULL DEFAULT '',
-                done INTEGER NOT NULL DEFAULT 0 CHECK (done IN (0, 1))
+                done INTEGER NOT NULL DEFAULT 0 CHECK (done IN (0, 1)),
+                notes TEXT NOT NULL DEFAULT '',
+                link TEXT NOT NULL DEFAULT ''
             );
             CREATE TABLE IF NOT EXISTS quizzes (
                 id TEXT PRIMARY KEY,
@@ -356,6 +358,18 @@ def initialize_database():
             with connection:
                 connection.execute(
                     "ALTER TABLE classes ADD COLUMN color TEXT NOT NULL DEFAULT ''"
+                )
+        assignment_columns = {
+            row["name"] for row in connection.execute("PRAGMA table_info(assignments)")
+        }
+        with connection:
+            if "notes" not in assignment_columns:
+                connection.execute(
+                    "ALTER TABLE assignments ADD COLUMN notes TEXT NOT NULL DEFAULT ''"
+                )
+            if "link" not in assignment_columns:
+                connection.execute(
+                    "ALTER TABLE assignments ADD COLUMN link TEXT NOT NULL DEFAULT ''"
                 )
         seeded_default_quiz = connection.execute(
             "SELECT 1 FROM app_metadata WHERE name = ?",
@@ -399,9 +413,11 @@ def read_workspace():
                 "classId": row["class_id"],
                 "dueDate": row["due_date"],
                 "done": bool(row["done"]),
+                "notes": row["notes"],
+                "link": row["link"],
             }
             for row in connection.execute(
-                "SELECT id, title, class_id, due_date, done FROM assignments ORDER BY rowid"
+                "SELECT id, title, class_id, due_date, done, notes, link FROM assignments ORDER BY rowid"
             )
         ]
         quizzes = [json.loads(row["data"]) for row in connection.execute("SELECT data FROM quizzes ORDER BY rowid")]
@@ -479,6 +495,19 @@ def validate_workspace(data):
         required_text(item.get("title"), "Assignment title")
         class_id = required_text(item.get("classId"), "Assignment classId")
         due_date = required_text(item.get("dueDate", ""), "Assignment dueDate", allow_empty=True)
+        notes = required_text(item.get("notes", ""), "Assignment notes", allow_empty=True)
+        link = required_text(item.get("link", ""), "Assignment link", allow_empty=True).strip()
+        if len(notes) > 2000 or len(link) > 2048:
+            raise ValueError("Assignment notes are limited to 2,000 characters and links to 2,048 characters.")
+        if link:
+            try:
+                parsed_link = urlsplit(link)
+                hostname = parsed_link.hostname
+                parsed_link.port
+            except ValueError as error:
+                raise ValueError("Assignment links must be valid HTTP or HTTPS URLs.") from error
+            if parsed_link.scheme.lower() not in ("http", "https") or not hostname:
+                raise ValueError("Assignment links must be valid HTTP or HTTPS URLs.")
         if due_date:
             parse_iso_date(due_date, "Assignment dueDate")
         if class_id not in class_ids:
@@ -1416,9 +1445,17 @@ class FieldnotesHandler(SimpleHTTPRequestHandler):
                     list(data.get("quizClasses", {}).items()),
                 )
                 connection.executemany(
-                    "INSERT INTO assignments (id, title, class_id, due_date, done) VALUES (?, ?, ?, ?, ?)",
+                    "INSERT INTO assignments (id, title, class_id, due_date, done, notes, link) VALUES (?, ?, ?, ?, ?, ?, ?)",
                     [
-                        (item["id"], item["title"], item["classId"], item.get("dueDate", ""), int(item["done"]))
+                        (
+                            item["id"],
+                            item["title"],
+                            item["classId"],
+                            item.get("dueDate", ""),
+                            int(item["done"]),
+                            item.get("notes", ""),
+                            item.get("link", "").strip(),
+                        )
                         for item in data["assignments"]
                     ],
                 )

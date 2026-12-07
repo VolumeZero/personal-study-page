@@ -757,7 +757,30 @@ function renderClasses() {
 
 function renderAssignments() {
   const assignments = sortedAssignments();
-  const renderAssignmentRow = (item) => `<div class="assignment-page-row"><button class="check-button ${item.done ? "done" : ""}" data-toggle-assignment="${escapeHtml(item.id)}" aria-label="${item.done ? "Mark incomplete" : "Mark complete"}">${item.done ? "✓" : ""}</button><div class="assignment-info"><div class="assignment-title ${item.done ? "done-text" : ""}">${escapeHtml(item.title)}</div></div><span class="due-pill">${escapeHtml(formatDueDate(item.dueDate))}</span><div class="row-actions"><button class="icon-button" data-delete-assignment="${escapeHtml(item.id)}" aria-label="Delete ${escapeHtml(item.title)}">×</button></div></div>`;
+  const renderAssignmentRow = (item) => {
+    let link = null;
+    if (item.link) {
+      try {
+        const url = new URL(item.link);
+        if (url.protocol === "http:" || url.protocol === "https:") link = url;
+      } catch (error) {
+        console.warn("An assignment has an invalid saved link.", error);
+      }
+    }
+    return `<div class="assignment-page-row">
+      <button class="check-button ${item.done ? "done" : ""}" data-toggle-assignment="${escapeHtml(item.id)}" aria-label="${item.done ? "Mark incomplete" : "Mark complete"}">${item.done ? "✓" : ""}</button>
+      <div class="assignment-info">
+        <div class="assignment-title ${item.done ? "done-text" : ""}">${escapeHtml(item.title)}</div>
+        ${item.notes ? `<p class="assignment-note">${escapeHtml(item.notes)}</p>` : ""}
+        ${link ? `<a class="assignment-link" href="${escapeHtml(link.href)}" target="_blank" rel="noopener noreferrer" title="${escapeHtml(item.link)}">Open link ↗</a>` : ""}
+      </div>
+      <span class="due-pill">${escapeHtml(formatDueDate(item.dueDate))}</span>
+      <div class="row-actions">
+        <button class="icon-button" data-edit-assignment="${escapeHtml(item.id)}" aria-label="Edit ${escapeHtml(item.title)}" title="Edit assignment">✎</button>
+        <button class="icon-button" data-delete-assignment="${escapeHtml(item.id)}" aria-label="Delete ${escapeHtml(item.title)}" title="Delete assignment">×</button>
+      </div>
+    </div>`;
+  };
   const groups = workspace.classes.flatMap((item, index) => {
     const classAssignments = assignments.filter((assignment) => assignment.classId === item.id);
     if (!classAssignments.length) return [];
@@ -1185,14 +1208,22 @@ function openClassDialog(item) {
   form.elements.name.focus();
 }
 
-function openAssignmentDialog() {
+function openAssignmentDialog(assignment = null) {
   if (!workspace.classes.length) {
     showToast("Add a class before creating an assignment.");
     return;
   }
   const form = document.querySelector("#assignment-form");
   form.reset();
+  form.elements.id.value = assignment?.id ?? "";
+  form.elements.title.value = assignment?.title ?? "";
   form.elements.classId.innerHTML = workspace.classes.map((item) => `<option value="${escapeHtml(item.id)}">${escapeHtml(item.name)}</option>`).join("");
+  form.elements.classId.value = assignment?.classId ?? workspace.classes[0].id;
+  form.elements.dueDate.value = assignment?.dueDate ?? "";
+  form.elements.notes.value = assignment?.notes ?? "";
+  form.elements.link.value = assignment?.link ?? "";
+  document.querySelector("#assignment-dialog-title").textContent = assignment ? "Edit assignment" : "Add an assignment";
+  document.querySelector("#assignment-submit-button").textContent = assignment ? "Save changes" : "Add assignment";
   document.querySelector("#assignment-dialog").showModal();
   form.elements.title.focus();
 }
@@ -1516,6 +1547,11 @@ document.addEventListener("click", async (event) => {
     viewBestQuizResult(target.dataset.viewBestResult);
     return;
   }
+  if (target.dataset.editAssignment) {
+    const assignment = workspace.assignments.find((item) => item.id === target.dataset.editAssignment);
+    if (assignment) openAssignmentDialog(assignment);
+    return;
+  }
   if (target.hasAttribute("data-add-assignment")) openAssignmentDialog();
   if (target.hasAttribute("data-close-dialog")) target.closest("dialog").close();
   if (target.dataset.toggleAssignment) {
@@ -1648,17 +1684,31 @@ document.querySelector("#class-form").addEventListener("submit", async (event) =
 document.querySelector("#assignment-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   const form = event.currentTarget;
-  workspace.assignments.push({
-    id: makeId(),
+  const id = form.elements.id.value;
+  const assignment = {
+    id: id || makeId(),
     title: form.elements.title.value.trim(),
     classId: form.elements.classId.value,
     dueDate: form.elements.dueDate.value,
+    notes: form.elements.notes.value.trim(),
+    link: form.elements.link.value.trim(),
     done: false
-  });
+  };
+  if (id) {
+    const assignmentIndex = workspace.assignments.findIndex((item) => item.id === id);
+    if (assignmentIndex < 0) {
+      showToast("That assignment could not be found.");
+      return;
+    }
+    assignment.done = workspace.assignments[assignmentIndex].done;
+    workspace.assignments[assignmentIndex] = assignment;
+  } else {
+    workspace.assignments.push(assignment);
+  }
   if (!await persistWorkspace()) return;
   form.closest("dialog").close();
   setPage("assignments");
-  showToast("Assignment added.");
+  showToast(id ? "Assignment updated." : "Assignment added.");
 });
 
 document.addEventListener("change", async (event) => {

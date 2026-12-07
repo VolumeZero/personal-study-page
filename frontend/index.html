@@ -131,16 +131,19 @@
         <div class="dialog-actions"><button type="button" class="button button-quiet" data-close-dialog>Cancel</button><button class="button button-primary" type="submit">Save class <span>↗</span></button></div>
       </form>
     </dialog>
-    <dialog id="assignment-dialog" class="form-dialog">
+    <dialog id="assignment-dialog" class="form-dialog assignment-dialog">
       <form id="assignment-form">
         <div class="dialog-heading">
-          <div><span class="eyebrow">KEEP IT MOVING</span><h2>Add an assignment</h2></div>
+          <div><span class="eyebrow">KEEP IT MOVING</span><h2 id="assignment-dialog-title">Add an assignment</h2></div>
           <button type="button" class="icon-button" data-close-dialog aria-label="Close">×</button>
         </div>
+        <input type="hidden" name="id">
         <label>Assignment name<input name="title" required maxlength="100" placeholder="e.g. Review cable standards"></label>
         <label>Class<select name="classId" required></select></label>
         <label>Due date <span class="optional">(optional)</span><input name="dueDate" type="date"></label>
-        <div class="dialog-actions"><button type="button" class="button button-quiet" data-close-dialog>Cancel</button><button class="button button-primary" type="submit">Add assignment <span>↗</span></button></div>
+        <label>Notes <span class="optional">(optional)</span><textarea name="notes" rows="3" maxlength="2000" placeholder="Instructions, reminders, or what to work on…"></textarea></label>
+        <label>School website or assignment link <span class="optional">(optional)</span><input name="link" type="url" maxlength="2048" placeholder="https://school.example/assignment"></label>
+        <div class="dialog-actions"><button type="button" class="button button-quiet" data-close-dialog>Cancel</button><button id="assignment-submit-button" class="button button-primary" type="submit">Add assignment <span>↗</span></button></div>
       </form>
     </dialog>
     <dialog id="calendar-event-dialog" class="form-dialog calendar-event-dialog">
