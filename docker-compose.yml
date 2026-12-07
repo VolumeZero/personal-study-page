@@ -7,4 +7,5 @@ services:
       - "8080:8000"
     volumes:
       - ./data:/data
+      - ${NOTES_DIR:-./notes}:/notes
     restart: unless-stopped

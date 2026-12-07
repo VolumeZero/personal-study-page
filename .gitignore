@@ -1,1 +1,5 @@
 /data/
+/notes/
+/node_modules/
+/frontend/notes-editor.bundle.js
+/frontend/notes-editor.bundle.css

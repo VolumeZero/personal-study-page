@@ -5,12 +5,103 @@ import sqlite3
 from contextlib import closing
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 
 WEB_ROOT = Path(__file__).resolve().parent.parent / "frontend"
 DATABASE_PATH = Path(os.environ.get("DATABASE_PATH", "/data/fieldnotes.sqlite3"))
+NOTES_ROOT = Path(os.environ.get("NOTES_PATH", "/notes")).resolve()
 MAX_REQUEST_SIZE = 5 * 1024 * 1024
+MAX_NOTE_REQUEST_SIZE = 2 * 1024 * 1024
+MAX_SEARCH_QUERY_LENGTH = 200
+
+
+def notes_path(relative_path, allow_root=False):
+    if not isinstance(relative_path, str) or "\\" in relative_path or "\0" in relative_path:
+        raise ValueError("Invalid notes path.")
+    if not relative_path and allow_root:
+        return NOTES_ROOT
+    parts = relative_path.split("/")
+    if not relative_path or any(part in ("", ".", "..") for part in parts):
+        raise ValueError("Invalid notes path.")
+    target = NOTES_ROOT.joinpath(*parts)
+    if not target.resolve().is_relative_to(NOTES_ROOT):
+        raise ValueError("Invalid notes path.")
+    current = NOTES_ROOT
+    for part in parts:
+        current = current / part
+        if current.is_symlink():
+            raise ValueError("Symbolic links are not supported in the notes folder.")
+    return target
+
+
+def list_notes():
+    folders = []
+    files = []
+    for current, directory_names, file_names in os.walk(NOTES_ROOT, followlinks=False):
+        current_path = Path(current)
+        directory_names[:] = sorted(
+            name for name in directory_names if not (current_path / name).is_symlink()
+        )
+        for name in directory_names:
+            folders.append((current_path / name).relative_to(NOTES_ROOT).as_posix())
+        for name in file_names:
+            path = current_path / name
+            if path.suffix.lower() != ".md" or path.is_symlink():
+                continue
+            relative = path.relative_to(NOTES_ROOT).as_posix()
+            files.append(
+                {
+                    "path": relative,
+                    "name": path.stem,
+                    "modified": path.stat().st_mtime,
+                }
+            )
+    return {"folders": folders, "files": sorted(files, key=lambda item: item["path"].casefold())}
+
+
+def search_notes(query, folder):
+    scope = notes_path(folder, allow_root=True)
+    if not scope.is_dir():
+        raise FileNotFoundError("The selected notes folder does not exist.")
+    terms = [term.casefold() for term in query.split()]
+    if not terms:
+        raise ValueError("Enter one or more search terms.")
+    if len(query) > MAX_SEARCH_QUERY_LENGTH:
+        raise ValueError(f"Search is limited to {MAX_SEARCH_QUERY_LENGTH} characters.")
+
+    results = []
+
+    def raise_walk_error(error):
+        raise error
+
+    for current, directory_names, file_names in os.walk(scope, followlinks=False, onerror=raise_walk_error):
+        current_path = Path(current)
+        directory_names[:] = sorted(
+            name for name in directory_names if not (current_path / name).is_symlink()
+        )
+        for name in file_names:
+            path = current_path / name
+            if path.suffix.lower() != ".md" or path.is_symlink():
+                continue
+            content = path.read_text(encoding="utf-8")
+            folded_content = content.casefold()
+            if not all(term in folded_content for term in terms):
+                continue
+            matched_lines = [
+                {"line": index, "text": line.strip()[:240]}
+                for index, line in enumerate(content.splitlines(), start=1)
+                if any(term in line.casefold() for term in terms)
+            ][:3]
+            results.append(
+                {
+                    "path": path.relative_to(NOTES_ROOT).as_posix(),
+                    "name": path.stem,
+                    "matches": matched_lines,
+                }
+            )
+    results.sort(key=lambda item: item["path"].casefold())
+    return {"query": query, "folder": folder, "results": results}
 
 
 def connect_database():
@@ -22,6 +113,7 @@ def connect_database():
 
 def initialize_database():
     DATABASE_PATH.parent.mkdir(parents=True, exist_ok=True)
+    NOTES_ROOT.mkdir(parents=True, exist_ok=True)
     with closing(connect_database()) as connection:
         connection.executescript(
             """
@@ -157,8 +249,56 @@ class FieldnotesHandler(SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def read_json_body(self, maximum_size):
+        try:
+            content_length = int(self.headers.get("Content-Length", "0"))
+        except ValueError as error:
+            raise ValueError("Invalid Content-Length.") from error
+        if content_length <= 0 or content_length > maximum_size:
+            raise ValueError(f"Request must be between 1 byte and {maximum_size} bytes.")
+        data = json.loads(self.rfile.read(content_length))
+        if not isinstance(data, dict):
+            raise ValueError("Request body must be a JSON object.")
+        return data
+
     def do_GET(self):
         path = urlsplit(self.path).path
+        if path == "/api/notes":
+            try:
+                self.send_json(200, list_notes())
+            except OSError:
+                logging.exception("Could not list Markdown notes.")
+                self.send_json(500, {"error": "Could not list Markdown notes."})
+            return
+        if path == "/api/notes/search":
+            query = parse_qs(urlsplit(self.path).query)
+            search_term = query.get("q", [""])[0].strip()
+            folder = query.get("folder", [""])[0]
+            try:
+                self.send_json(200, search_notes(search_term, folder))
+            except ValueError as error:
+                self.send_json(400, {"error": str(error)})
+            except FileNotFoundError as error:
+                self.send_json(404, {"error": str(error)})
+            except (OSError, UnicodeDecodeError):
+                logging.exception("Could not search Markdown notes.")
+                self.send_json(500, {"error": "Could not search Markdown notes."})
+            return
+        if path == "/api/notes/file":
+            query = parse_qs(urlsplit(self.path).query)
+            relative_path = query.get("path", [""])[0]
+            try:
+                note = notes_path(relative_path)
+                if note.suffix.lower() != ".md" or not note.is_file():
+                    self.send_json(404, {"error": "Markdown note not found."})
+                    return
+                self.send_json(200, {"path": relative_path, "content": note.read_text(encoding="utf-8")})
+            except ValueError as error:
+                self.send_json(400, {"error": str(error)})
+            except (OSError, UnicodeDecodeError):
+                logging.exception("Could not read Markdown note.")
+                self.send_json(500, {"error": "Could not read Markdown note."})
+            return
         if path == "/api/state":
             try:
                 self.send_json(200, read_workspace())
@@ -176,7 +316,61 @@ class FieldnotesHandler(SimpleHTTPRequestHandler):
             return
         super().do_GET()
 
+    def do_POST(self):
+        path = urlsplit(self.path).path
+        if path not in ("/api/notes/folders", "/api/notes/files"):
+            self.send_error(404)
+            return
+        try:
+            data = self.read_json_body(MAX_NOTE_REQUEST_SIZE)
+            relative_path = data.get("path")
+            target = notes_path(relative_path)
+            if path == "/api/notes/folders":
+                target.mkdir()
+                self.send_json(201, {"path": relative_path})
+                return
+            if target.suffix.lower() != ".md":
+                raise ValueError("Note filenames must end in .md.")
+            content = data.get("content", "")
+            if not isinstance(content, str):
+                raise ValueError("Note content must be a string.")
+            if not target.parent.is_dir():
+                self.send_json(404, {"error": "The selected notes folder does not exist."})
+                return
+            with target.open("x", encoding="utf-8", newline="\n") as note_file:
+                note_file.write(content)
+            self.send_json(201, {"path": relative_path})
+        except FileExistsError:
+            self.send_json(409, {"error": "A folder or note with that name already exists."})
+        except ValueError as error:
+            self.send_json(400, {"error": str(error)})
+        except OSError:
+            logging.exception("Could not create a Markdown note or folder.")
+            self.send_json(500, {"error": "Could not create the Markdown note or folder."})
+
     def do_PUT(self):
+        if urlsplit(self.path).path != "/api/notes/file":
+            return self._handle_workspace_put()
+        query = parse_qs(urlsplit(self.path).query)
+        relative_path = query.get("path", [""])[0]
+        try:
+            data = self.read_json_body(MAX_NOTE_REQUEST_SIZE)
+            content = data.get("content")
+            if not isinstance(content, str):
+                raise ValueError("Note content must be a string.")
+            note = notes_path(relative_path)
+            if note.suffix.lower() != ".md" or not note.is_file():
+                self.send_json(404, {"error": "Markdown note not found."})
+                return
+            note.write_text(content, encoding="utf-8", newline="\n")
+            self.send_json(200, {"path": relative_path})
+        except ValueError as error:
+            self.send_json(400, {"error": str(error)})
+        except OSError:
+            logging.exception("Could not save Markdown note.")
+            self.send_json(500, {"error": "Could not save Markdown note."})
+
+    def _handle_workspace_put(self):
         if urlsplit(self.path).path != "/api/state":
             self.send_error(404)
             return

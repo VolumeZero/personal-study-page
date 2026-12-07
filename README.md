@@ -25,6 +25,7 @@ docker compose down
 - Import other quizzes as JSON, assign them to a class on import, and change that class later.
 - The overview features a stable daily quiz pick from the quiz library.
 - Export the included quiz JSON.
+- Write and preview Markdown notes in folders, stored as ordinary `.md` files.
 - Classes, assignments, and imported quizzes are stored in SQLite in the project’s
   mounted `data/` directory.
 
@@ -36,6 +37,37 @@ deletes the saved workspace.
 
 The code is organized into `frontend/` (HTML, CSS, JavaScript, and bundled quiz
 JSON) and `backend/` (the Python API server and its Dockerfile).
+
+## Markdown notes
+
+Open **Notes** in Fieldnotes to create folders and Markdown files. The editor
+formats text inline as you write, with a toolbar for headings, emphasis, lists,
+links, quotes, and code. Press **Ctrl+S** (or **Cmd+S** on Mac) to save, or use
+the **Save** button. On wide screens, Notes uses the available page width; use
+the close control in the file browser header to expand the editor, then use
+**Show files** in the editor to bring the browser back. The **Refresh** button
+reloads notes after you edit them in another app. Search looks for all entered
+keywords in notes beneath the currently selected folder, including its
+subfolders.
+
+Notes are stored as ordinary `.md` files in the host folder `./notes/`, bind
+mounted into the container at `/notes`. You can open, copy, back up, and sync
+these files with other Markdown editors or NAS software. The `notes/` folder is
+ignored by Git so your personal notes are not committed with the app.
+
+To keep notes on a NAS, mount the NAS share on the Docker host, then set
+`NOTES_DIR` to that mounted folder before starting Compose. For example, add
+this to a `.env` file beside `docker-compose.yml`:
+
+```env
+NOTES_DIR=/mnt/nas/study-notes
+```
+
+Replace the example path with the actual mount path on your host. Ensure the
+folder exists and is writable by the container before running
+`docker compose up -d --build`. Back up notes using your NAS’s normal snapshot
+or redundancy features. Keep the app on a trusted network; it has no
+authentication.
 
 On first load, the app migrates an existing browser-local workspace into SQLite
 when the server database is empty. After that, the server database is the source

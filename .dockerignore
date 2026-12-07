@@ -1,4 +1,7 @@
 /data/
+/notes/
+/node_modules/
 /.git/
 **/__pycache__/
 **/*.py[cod]
+/frontend/notes-editor.bundle.*

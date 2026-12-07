@@ -1,13 +1,28 @@
 const LEGACY_STORAGE_KEY = "fieldnotes-workspace-v1";
 const app = document.querySelector("#app");
 const toast = document.querySelector("#toast");
-const titles = { dashboard: "Overview", classes: "My classes", assignments: "Assignments", quizzes: "Quiz lab", "quiz-run": "Quiz lab", "quiz-results": "Quiz results" };
+const titles = { dashboard: "Overview", classes: "My classes", assignments: "Assignments", quizzes: "Quiz lab", notes: "Notes", "quiz-run": "Quiz lab", "quiz-results": "Quiz results" };
 let page = "dashboard";
 let workspace = { classes: [], assignments: [], quizzes: [], quizClasses: {} };
 let quizLibrary = [];
 let activeQuiz = null;
 let quizIndex = 0;
 let quizAnswers = [];
+let notesIndex = { folders: [], files: [] };
+let currentNoteFolder = "";
+let activeNotePath = "";
+let activeNoteContent = "";
+let noteEditor = null;
+let noteBrowserVisible = true;
+let noteIsDirty = false;
+let noteSaveTimer;
+let noteSavePromise = null;
+let noteSearchQuery = "";
+let noteSearchResults = [];
+let noteSearchError = "";
+let noteSearchLoading = false;
+let noteSearchTimer;
+let noteSearchRequestId = 0;
 let toastTimer;
 
 async function readServerWorkspace() {
@@ -137,7 +152,12 @@ function sortedAssignments() {
   });
 }
 
-function setPage(nextPage) {
+async function setPage(nextPage) {
+  if (page === "notes" && nextPage !== "notes" && !await saveActiveNote()) return;
+  if (page === "notes" && nextPage !== "notes" && noteEditor) {
+    noteEditor.destroy();
+    noteEditor = null;
+  }
   page = nextPage;
   document.querySelectorAll(".nav-link").forEach((button) => {
     button.classList.toggle("active", button.dataset.view === (page === "quiz-run" || page === "quiz-results" ? "quizzes" : page));
@@ -147,12 +167,314 @@ function setPage(nextPage) {
 }
 
 function render() {
+  app.classList.toggle("notes-page-wide", page === "notes");
   if (page === "dashboard") renderDashboard();
   else if (page === "classes") renderClasses();
   else if (page === "assignments") renderAssignments();
   else if (page === "quizzes") renderQuizzes();
+  else if (page === "notes") void renderNotes();
   else if (page === "quiz-run") renderQuizQuestion();
   else if (page === "quiz-results") renderQuizResults();
+}
+
+async function fetchNotesIndex() {
+  const response = await fetch("/api/notes");
+  if (!response.ok) throw new Error(`Notes request failed with status ${response.status}.`);
+  const data = await response.json();
+  if (!data || !Array.isArray(data.folders) || !Array.isArray(data.files)) {
+    throw new Error("The server returned notes in an unexpected format.");
+  }
+  return data;
+}
+
+async function renderNotes() {
+  app.innerHTML = `<div class="loading-state">Loading your Markdown notes…</div>`;
+  try {
+    notesIndex = await fetchNotesIndex();
+    if (page !== "notes") return;
+    renderNotesWorkspace();
+  } catch (error) {
+    console.error("Could not load Markdown notes.", error);
+    app.innerHTML = `<section class="section-card"><div class="section-heading"><div><h2>Notes are unavailable</h2><p>${escapeHtml(error.message)}</p></div></div><div class="assignment-list"><button class="button button-primary" data-retry-notes>Try again</button></div></section>`;
+  }
+}
+
+function renderNotesWorkspace() {
+  if (noteEditor) {
+    noteEditor.destroy();
+    noteEditor = null;
+  }
+  const parentFolder = currentNoteFolder.includes("/")
+    ? currentNoteFolder.slice(0, currentNoteFolder.lastIndexOf("/"))
+    : "";
+  const folderBreadcrumbs = currentNoteFolder
+    ? currentNoteFolder.split("/").map((segment, index, segments) => {
+      const path = segments.slice(0, index + 1).join("/");
+      const crumb = index === segments.length - 1
+        ? `<span class="notes-breadcrumb-current" aria-current="page">${escapeHtml(segment)}</span>`
+        : `<button class="notes-breadcrumb" type="button" data-open-note-folder="${escapeHtml(path)}">${escapeHtml(segment)}</button>`;
+      return `<span class="notes-breadcrumb-separator" aria-hidden="true">/</span>${crumb}`;
+    }).join("")
+    : "";
+  const normalNoteRows = renderNoteList();
+  const noteTitle = activeNotePath.split("/").pop()?.replace(/\.md$/i, "") ?? "";
+  app.innerHTML = `
+    <div class="notes-layout ${noteBrowserVisible ? "" : "browser-hidden"}">
+      <aside id="notes-browser" class="notes-browser section-card">
+        <div class="notes-browser-heading">
+          <strong>File browser</strong>
+          <div class="notes-browser-actions">
+            <button class="notes-collapse-button" type="button" data-toggle-note-browser aria-controls="notes-browser" aria-expanded="true" aria-label="Hide file browser" title="Hide file browser">×</button>
+          </div>
+        </div>
+        <label class="note-search-label" for="notes-search">Search this folder and subfolders</label>
+        <input id="notes-search" type="search" value="${escapeHtml(noteSearchQuery)}" placeholder="Search notes…" autocomplete="off">
+        <form class="note-create-form" data-create-folder-form><input name="name" aria-label="New folder name" placeholder="New folder name" required maxlength="80"><button class="button button-quiet button-small" type="submit">＋ Folder</button></form>
+        <form class="note-create-form" data-create-note-form><input name="name" aria-label="New note title" placeholder="New note title" required maxlength="100"><button class="button button-primary button-small" type="submit">＋ Note</button></form>
+        <div class="notes-folder-navigation">
+          <button class="notes-parent-button" type="button" ${currentNoteFolder ? `data-open-note-folder="${escapeHtml(parentFolder)}"` : "disabled"} aria-label="Go to parent folder">← Back</button>
+          <nav class="notes-breadcrumbs" aria-label="Current folder">
+            ${currentNoteFolder ? `<button class="notes-breadcrumb" type="button" data-open-note-folder="">All notes</button>` : `<span class="notes-breadcrumb-current" aria-current="page">All notes</span>`}
+            ${folderBreadcrumbs}
+          </nav>
+        </div>
+        <div id="notes-list" class="notes-list" aria-label="Notes and folders">${normalNoteRows}</div>
+      </aside>
+      <section class="notes-editor section-card">
+        ${activeNotePath ? `
+          <div class="notes-editor-toolbar">
+            <div class="notes-editor-title-group">
+              <button class="notes-show-files" type="button" data-toggle-note-browser aria-controls="notes-browser" aria-expanded="${noteBrowserVisible}">☰ Show files</button>
+              <div class="notes-current-title"><span>${escapeHtml(activeNotePath.includes("/") ? activeNotePath.slice(0, activeNotePath.lastIndexOf("/")) : "Notes")}</span><strong>${escapeHtml(noteTitle)}</strong></div>
+            </div>
+            <div class="notes-actions">
+              <button class="note-toolbar-button" type="button" data-note-command="heading1" aria-label="Heading 1">H1</button>
+              <button class="note-toolbar-button" type="button" data-note-command="heading2" aria-label="Heading 2">H2</button>
+              <button class="note-toolbar-button" type="button" data-note-command="bold" aria-label="Bold"><strong>B</strong></button>
+              <button class="note-toolbar-button" type="button" data-note-command="italic" aria-label="Italic"><em>I</em></button>
+              <button class="note-toolbar-button" type="button" data-note-command="strike" aria-label="Strikethrough"><s>S</s></button>
+              <button class="note-toolbar-button" type="button" data-note-command="bulletList" aria-label="Bulleted list">• List</button>
+              <button class="note-toolbar-button" type="button" data-note-command="orderedList" aria-label="Numbered list">1. List</button>
+              <button class="note-toolbar-button" type="button" data-note-command="blockquote" aria-label="Blockquote">Quote</button>
+              <button class="note-toolbar-button" type="button" data-note-command="code" aria-label="Inline code">Code</button>
+              <button class="text-button" data-refresh-notes>↻ Refresh</button>
+              <button class="text-button" data-save-note>Save</button>
+              <span class="note-save-status" id="note-save-status" role="status">Saved</span>
+            </div>
+          </div>
+          <div id="note-wysiwyg" class="note-wysiwyg" aria-label="Markdown note editor"></div>` : `<div class="note-editor-empty">
+          <button class="notes-show-files" type="button" data-toggle-note-browser aria-controls="notes-browser" aria-expanded="${noteBrowserVisible}">☰ Show files</button>
+          <span aria-hidden="true">✎</span><h2>Pick a note to start reading</h2><p>Create a note or open a Markdown file from the list.</p></div>`}
+      </section>
+    </div>`;
+  if (activeNotePath) {
+    const editorElement = app.querySelector("#note-wysiwyg");
+    noteEditor = window.createNotesEditor(editorElement, activeNoteContent, (content) => {
+      activeNoteContent = content;
+      noteIsDirty = true;
+      const status = document.querySelector("#note-save-status");
+      if (status) status.textContent = "Unsaved";
+      clearTimeout(noteSaveTimer);
+      noteSaveTimer = setTimeout(() => void saveActiveNote(), 700);
+    });
+  }
+}
+
+function runNoteCommand(command) {
+  if (!noteEditor) return;
+  const chain = noteEditor.chain().focus();
+  const actions = {
+    heading1: () => chain.toggleHeading({ level: 1 }).run(),
+    heading2: () => chain.toggleHeading({ level: 2 }).run(),
+    bold: () => chain.toggleBold().run(),
+    italic: () => chain.toggleItalic().run(),
+    strike: () => chain.toggleStrike().run(),
+    bulletList: () => chain.toggleBulletList().run(),
+    orderedList: () => chain.toggleOrderedList().run(),
+    blockquote: () => chain.toggleBlockquote().run(),
+    code: () => chain.toggleCode().run()
+  };
+  actions[command]?.();
+}
+
+function renderNoteList() {
+  if (noteSearchQuery.trim()) {
+    if (noteSearchLoading) return `<p class="note-list-empty">Searching notes…</p>`;
+    if (noteSearchError) return `<p class="note-list-empty">${escapeHtml(noteSearchError)}</p>`;
+    if (!noteSearchResults.length) return `<p class="note-list-empty">No notes match “${escapeHtml(noteSearchQuery)}”.</p>`;
+    return `<div class="note-search-summary">${noteSearchResults.length} matching ${noteSearchResults.length === 1 ? "note" : "notes"}</div>${noteSearchResults.map((result) => `
+      <button class="note-search-result" data-open-note="${escapeHtml(result.path)}">
+        <strong>${escapeHtml(result.name)}</strong><small>${escapeHtml(result.path)}</small>
+        ${result.matches.map((match) => `<span>Line ${match.line}: ${escapeHtml(match.text)}</span>`).join("")}
+      </button>`).join("")}`;
+  }
+
+  const childFolders = notesIndex.folders.filter((folder) => {
+    const parent = folder.includes("/") ? folder.slice(0, folder.lastIndexOf("/")) : "";
+    return parent === currentNoteFolder;
+  });
+  const noteFiles = notesIndex.files.filter((file) => {
+    const parent = file.path.includes("/") ? file.path.slice(0, file.path.lastIndexOf("/")) : "";
+    return parent === currentNoteFolder;
+  });
+  const folderRows = childFolders.map((folder) => {
+    const name = folder.slice(folder.lastIndexOf("/") + 1);
+    return `<button class="note-list-item note-folder-item" data-open-note-folder="${escapeHtml(folder)}"><span aria-hidden="true">▰</span>${escapeHtml(name)}<span class="note-item-arrow">›</span></button>`;
+  }).join("");
+  const fileRows = noteFiles.map((file) => `
+    <button class="note-list-item ${file.path === activeNotePath ? "selected" : ""}" data-open-note="${escapeHtml(file.path)}">
+      <span class="note-file-icon" aria-hidden="true">▤</span><span class="note-list-copy"><strong>${escapeHtml(file.name)}</strong><small>${new Date(file.modified * 1000).toLocaleDateString()}</small></span>
+    </button>`).join("");
+  return `${folderRows}${fileRows || (!folderRows ? `<p class="note-list-empty">No notes in this folder yet.</p>` : "")}`;
+}
+
+async function performNoteSearch() {
+  const query = noteSearchQuery.trim();
+  const list = app.querySelector("#notes-list");
+  if (!query || !list) return;
+  const requestId = noteSearchRequestId;
+  noteSearchLoading = true;
+  noteSearchError = "";
+  list.innerHTML = renderNoteList();
+  try {
+    const params = new URLSearchParams({ q: query, folder: currentNoteFolder });
+    const response = await fetch(`/api/notes/search?${params}`);
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || `Search failed with status ${response.status}.`);
+    if (requestId !== noteSearchRequestId) return;
+    noteSearchResults = data.results;
+    noteSearchLoading = false;
+    list.innerHTML = renderNoteList();
+  } catch (error) {
+    if (requestId !== noteSearchRequestId) return;
+    console.error("Could not search Markdown notes.", error);
+    noteSearchError = error.message;
+    noteSearchLoading = false;
+    list.innerHTML = renderNoteList();
+  }
+}
+
+function resetNoteSearch() {
+  clearTimeout(noteSearchTimer);
+  noteSearchRequestId += 1;
+  noteSearchQuery = "";
+  noteSearchResults = [];
+  noteSearchError = "";
+  noteSearchLoading = false;
+}
+
+function joinNotePath(folder, name) {
+  return folder ? `${folder}/${name}` : name;
+}
+
+async function createNoteFolder(form) {
+  const name = form.elements.name.value.trim();
+  if (!name) return;
+  const path = joinNotePath(currentNoteFolder, name);
+  try {
+    const response = await fetch("/api/notes/folders", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ path })
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || `Folder creation failed with status ${response.status}.`);
+    form.reset();
+    currentNoteFolder = data.path;
+    resetNoteSearch();
+    notesIndex = await fetchNotesIndex();
+    renderNotesWorkspace();
+    showToast("Folder created.");
+  } catch (error) {
+    console.error("Could not create notes folder.", error);
+    showToast(error.message);
+  }
+}
+
+async function createNoteFile(form) {
+  const title = form.elements.name.value.trim();
+  const filename = title.replace(/\.md$/i, "").trim().replace(/\s+/g, "-").replace(/[^\p{L}\p{N}._-]/gu, "").replace(/-+/g, "-").replace(/^\.+|\.+$/g, "");
+  if (!filename) {
+    showToast("Enter a note title with at least one letter or number.");
+    return;
+  }
+  if (!await saveActiveNote()) return;
+  const path = joinNotePath(currentNoteFolder, `${filename}.md`);
+  try {
+    const response = await fetch("/api/notes/files", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ path, content: `# ${title.replace(/\.md$/i, "")}\n\n` })
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || `Note creation failed with status ${response.status}.`);
+    form.reset();
+    notesIndex = await fetchNotesIndex();
+    await openNote(data.path);
+    showToast("Markdown note created.");
+  } catch (error) {
+    console.error("Could not create Markdown note.", error);
+    showToast(error.message);
+  }
+}
+
+async function openNote(path) {
+  if (activeNotePath && !await saveActiveNote()) return;
+  try {
+    const response = await fetch(`/api/notes/file?path=${encodeURIComponent(path)}`);
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || `Note request failed with status ${response.status}.`);
+    activeNotePath = data.path;
+    activeNoteContent = data.content;
+    noteIsDirty = false;
+    currentNoteFolder = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
+    resetNoteSearch();
+    renderNotesWorkspace();
+  } catch (error) {
+    console.error("Could not open Markdown note.", error);
+    showToast(error.message);
+  }
+}
+
+async function saveActiveNote() {
+  clearTimeout(noteSaveTimer);
+  if (!activeNotePath || !noteIsDirty) return true;
+  if (noteSavePromise) {
+    try {
+      await noteSavePromise;
+    } catch {
+      return false;
+    }
+    return noteIsDirty ? saveActiveNote() : true;
+  }
+  const path = activeNotePath;
+  const content = activeNoteContent;
+  const status = document.querySelector("#note-save-status");
+  if (status) status.textContent = "Saving…";
+  noteSavePromise = (async () => {
+    const response = await fetch(`/api/notes/file?path=${encodeURIComponent(path)}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ content })
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || `Note save failed with status ${response.status}.`);
+  })();
+  try {
+    await noteSavePromise;
+    if (activeNotePath === path && activeNoteContent === content) {
+      noteIsDirty = false;
+      if (status) status.textContent = "Saved";
+    }
+    return !noteIsDirty;
+  } catch (error) {
+    console.error("Could not save Markdown note.", error);
+    if (status) status.textContent = "Save failed";
+    showToast(error.message);
+    return false;
+  } finally {
+    noteSavePromise = null;
+  }
 }
 
 function pageHeading(kicker, title, description, action = "") {
@@ -369,6 +691,45 @@ document.addEventListener("click", async (event) => {
     await initialize();
     return;
   }
+  if (target.hasAttribute("data-retry-notes")) {
+    await renderNotes();
+    return;
+  }
+  if (target.dataset.openNoteFolder !== undefined) {
+    currentNoteFolder = target.dataset.openNoteFolder;
+    resetNoteSearch();
+    renderNotesWorkspace();
+  }
+  if (target.hasAttribute("data-toggle-note-browser")) {
+    noteBrowserVisible = !noteBrowserVisible;
+    const layout = app.querySelector(".notes-layout");
+    layout?.classList.toggle("browser-hidden", !noteBrowserVisible);
+    app.querySelectorAll("[data-toggle-note-browser]").forEach((button) => {
+      button.setAttribute("aria-expanded", String(noteBrowserVisible));
+    });
+  }
+  if (target.dataset.openNote) await openNote(target.dataset.openNote);
+  if (target.dataset.noteCommand) runNoteCommand(target.dataset.noteCommand);
+  if (target.hasAttribute("data-save-note")) await saveActiveNote();
+  if (target.hasAttribute("data-refresh-notes")) {
+    if (await saveActiveNote()) {
+      try {
+        notesIndex = await fetchNotesIndex();
+        if (activeNotePath) {
+          const response = await fetch(`/api/notes/file?path=${encodeURIComponent(activeNotePath)}`);
+          const data = await response.json();
+          if (!response.ok) throw new Error(data.error || `Note request failed with status ${response.status}.`);
+          activeNoteContent = data.content;
+        }
+        renderNotesWorkspace();
+        if (noteSearchQuery.trim()) void performNoteSearch();
+        showToast("Notes refreshed from disk.");
+      } catch (error) {
+        console.error("Could not refresh Markdown notes.", error);
+        showToast(error.message);
+      }
+    }
+  }
   if (target.dataset.view) {
     event.preventDefault();
     setPage(target.dataset.view);
@@ -425,6 +786,40 @@ document.addEventListener("click", async (event) => {
     renderQuizResults();
   }
   if (target.hasAttribute("data-restart-quiz")) startQuiz(activeQuiz.id);
+});
+
+document.addEventListener("submit", async (event) => {
+  if (event.target.matches("[data-create-folder-form]")) {
+    event.preventDefault();
+    await createNoteFolder(event.target);
+  }
+  if (event.target.matches("[data-create-note-form]")) {
+    event.preventDefault();
+    await createNoteFile(event.target);
+  }
+});
+
+document.addEventListener("input", (event) => {
+  if (event.target.id !== "notes-search") return;
+  noteSearchQuery = event.target.value;
+  noteSearchRequestId += 1;
+  clearTimeout(noteSearchTimer);
+  noteSearchResults = [];
+  noteSearchError = "";
+  noteSearchLoading = Boolean(noteSearchQuery.trim());
+  const list = app.querySelector("#notes-list");
+  if (list) list.innerHTML = renderNoteList();
+  if (noteSearchQuery.trim()) noteSearchTimer = setTimeout(() => void performNoteSearch(), 250);
+});
+
+document.addEventListener("keydown", (event) => {
+  const isSaveShortcut = (event.ctrlKey || event.metaKey)
+    && !event.shiftKey
+    && !event.altKey
+    && event.key.toLowerCase() === "s";
+  if (!isSaveShortcut || page !== "notes" || !noteEditor) return;
+  event.preventDefault();
+  void saveActiveNote();
 });
 
 function collectCurrentAnswer() {
