@@ -58,10 +58,12 @@ on disk under `data/quizzes/`. The entire `data/` directory is already
 bind-mounted to `/data` in Docker, so those images are available on the host at
 `./data/quizzes/`.
 
-To add an image manually, copy it into that quiz's `images/` folder under
-`data/quizzes/` (find the quiz folder by its ID prefix), then set the question's
-`image` field to the image's path relative to `images/` and provide `imageAlt`.
-The image filename must match exactly.
+To add an image while creating or editing a quiz, use **Choose image from
+device** on the question and enter an accessible image description. The image
+is uploaded into that quiz's `images/` folder and included in `.quiz` exports.
+You can also copy files into the matching folder under `data/quizzes/` (find it
+by the quiz ID prefix) and set the question's `image` field to a path relative
+to `images/`.
 
 Open **Calendar** to move between months, see assignment due dates, and add or
 edit class events. Events have a start and end time and can repeat weekly; an
@@ -135,9 +137,9 @@ against your lecture notes or instructor.
    and `.quiz` file in the dialog, then press **Import quiz** to confirm.
 
 The app validates and saves imported quizzes in SQLite at
-`data/fieldnotes.sqlite3`, and stores image files in the mounted quiz-assets
-directory. The package file can stay anywhere on your device; selecting it in
-Quiz Lab imports it to your workspace.
+`data/fieldnotes.sqlite3`, and stores image files under `data/quizzes/`. The
+package file can stay anywhere on your device; selecting it in Quiz Lab imports
+it to your workspace.
 
 ## Quiz package format
 

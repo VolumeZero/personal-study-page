@@ -254,6 +254,25 @@ def save_quiz_package_images(quiz_id, images):
             file.write(image_bytes)
 
 
+def store_quiz_image(quiz_id, image_data, content_type):
+    if not valid_note_image(content_type, image_data):
+        raise ValueError("Choose a valid PNG, JPEG, GIF, WebP, or BMP image.")
+    directory = quiz_assets_directory(quiz_id)
+    image_root = directory / QUIZ_IMAGE_DIRECTORY
+    image_root.mkdir(parents=True, exist_ok=True)
+    if (
+        directory.is_symlink()
+        or image_root.is_symlink()
+        or not image_root.resolve().is_relative_to(directory.resolve())
+    ):
+        raise ValueError("Invalid quiz image directory.")
+    extension, _ = NOTE_IMAGE_TYPES[content_type]
+    image_name = f"{uuid.uuid4().hex}{extension}"
+    with (image_root / image_name).open("xb") as image_file:
+        image_file.write(image_data)
+    return image_name
+
+
 def read_quiz_image_bytes(quiz_id, image_name):
     normalized = normalize_quiz_image_reference(image_name, "Question image name")
     image = quiz_assets_directory(quiz_id) / QUIZ_IMAGE_DIRECTORY / Path(*normalized.split("/"))
@@ -1735,6 +1754,30 @@ class FieldnotesHandler(SimpleHTTPRequestHandler):
 
     def do_POST(self):
         path = urlsplit(self.path).path
+        if path == "/api/quizzes/images":
+            query = parse_qs(urlsplit(self.path).query)
+            quiz_id = query.get("quizId", [""])[0]
+            try:
+                try:
+                    content_length = int(self.headers.get("Content-Length", "0"))
+                except ValueError as error:
+                    raise ValueError("Invalid Content-Length.") from error
+                if content_length <= 0 or content_length > MAX_NOTE_IMAGE_SIZE:
+                    raise ValueError(
+                        f"Images must be between 1 byte and {MAX_NOTE_IMAGE_SIZE} bytes."
+                    )
+                image_data = self.rfile.read(content_length)
+                if len(image_data) != content_length:
+                    raise ValueError("The uploaded image was incomplete.")
+                content_type = self.headers.get("Content-Type", "").partition(";")[0].strip().lower()
+                image_name = store_quiz_image(quiz_id, image_data, content_type)
+                self.send_json(201, {"image": image_name})
+            except ValueError as error:
+                self.send_json(400, {"error": str(error)})
+            except OSError:
+                logging.exception("Could not save a quiz image.")
+                self.send_json(500, {"error": "Could not save the quiz image."})
+            return
         if path == "/api/quizzes/import":
             query = parse_qs(urlsplit(self.path).query)
             class_id = query.get("classId", [""])[0]

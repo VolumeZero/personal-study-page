@@ -418,6 +418,8 @@ h1 { margin-bottom: 8px; font-size: clamp(29px, 3.2vw, 39px); line-height: 1.2; 
 .quiz-editor-question textarea { resize: vertical; line-height: 1.5; }
 .quiz-editor-question .question-review-toggle { display: flex; align-items: center; gap: 8px; }
 .quiz-editor-question .question-review-toggle input { width: auto; accent-color: var(--mint); }
+.quiz-image-upload { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; }
+.quiz-image-file-input { display: none; }
 .quiz-editor-question [data-remove-quiz-question] { justify-self: start; }
 .note-save-status { color: var(--muted); font: 10px var(--mono); }
 .notes-layout { display: grid; grid-template-columns: minmax(245px, 320px) minmax(0, 1fr); gap: 14px; height: 100%; min-height: 0; }

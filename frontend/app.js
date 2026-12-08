@@ -1115,7 +1115,12 @@ function renderQuizQuestionEditor(question, index) {
     <label class="question-answer-row">Accepted answers<textarea data-question-short-answer rows="2" placeholder="One accepted answer per line">${escapeHtml(answer)}</textarea><span class="form-hint">Answer matching ignores case and punctuation.</span></label>
     <label class="question-review-toggle"><input data-question-manual type="checkbox" ${isManualReview ? "checked" : ""}> Learner will self-review this question</label>
     <label class="question-review-prompt-row">Self-review prompt<textarea data-question-review-prompt rows="2" placeholder="What should the learner check?">${escapeHtml(question.reviewPrompt ?? "")}</textarea></label>
-    <label>Image file <span class="optional">(optional)</span><input data-question-image value="${escapeHtml(question.image ?? "")}" placeholder="network-topologies.png"></label>
+    <label>Image file path <span class="optional">(optional)</span><input data-question-image value="${escapeHtml(question.image ?? "")}" placeholder="network-topologies.png"></label>
+    <div class="quiz-image-upload">
+      <input class="quiz-image-file-input" data-question-image-file type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/bmp">
+      <button class="button button-quiet button-small" type="button" data-upload-quiz-image>Choose image from device</button>
+      <span class="form-hint" data-question-image-upload-status>Upload an image directly to this quiz.</span>
+    </div>
     <label>Image description <span class="optional">(required when image is set)</span><input data-question-image-alt value="${escapeHtml(question.imageAlt ?? "")}" placeholder="Describe what the image shows"></label>
     <label>Explanation <span class="optional">(optional)</span><textarea data-question-explanation rows="2">${escapeHtml(question.explanation ?? "")}</textarea></label>
     <button class="button button-danger button-small" type="button" data-remove-quiz-question>Remove question</button>
@@ -1235,6 +1240,34 @@ function readQuizEditor(form, originalQuiz) {
     updatedQuiz.questions.push(question);
   }
   return updatedQuiz;
+}
+
+async function uploadQuizQuestionImage(card, file) {
+  const quizId = editingQuizId || editingQuizDraftId;
+  if (!quizId) throw new Error("Save or reopen this quiz before adding an image.");
+  const button = card.querySelector("[data-upload-quiz-image]");
+  const status = card.querySelector("[data-question-image-upload-status]");
+  button.disabled = true;
+  status.textContent = `Uploading ${file.name}…`;
+  try {
+    const response = await fetch(`/api/quizzes/images?quizId=${encodeURIComponent(quizId)}`, {
+      method: "POST",
+      headers: { "Content-Type": file.type },
+      body: file
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || `Image upload failed with status ${response.status}.`);
+    if (typeof data.image !== "string" || !isValidQuizImagePath(data.image)) {
+      throw new Error("The server returned an invalid image path.");
+    }
+    card.querySelector("[data-question-image]").value = data.image;
+    const imageAlt = card.querySelector("[data-question-image-alt]");
+    status.textContent = `Uploaded ${file.name}. Add an image description before saving.`;
+    if (!imageAlt.value.trim()) imageAlt.focus();
+    showToast("Image added to this quiz.");
+  } finally {
+    button.disabled = false;
+  }
 }
 
 async function saveQuizEdits(form) {
@@ -1912,6 +1945,11 @@ document.addEventListener("click", async (event) => {
     question.querySelector("[data-question-text]").focus();
     return;
   }
+  if (target.hasAttribute("data-upload-quiz-image")) {
+    const fileInput = target.closest("[data-quiz-question]")?.querySelector("[data-question-image-file]");
+    if (fileInput) fileInput.click();
+    return;
+  }
   if (target.hasAttribute("data-remove-quiz-question")) {
     const questions = document.querySelectorAll("#quiz-editor-questions [data-quiz-question]");
     if (questions.length <= 1) {
@@ -2151,6 +2189,21 @@ document.querySelector("#assignment-form").addEventListener("submit", async (eve
 });
 
 document.addEventListener("change", async (event) => {
+  if (event.target.matches("[data-question-image-file]")) {
+    const file = event.target.files?.[0];
+    const card = event.target.closest("[data-quiz-question]");
+    if (!file || !card) return;
+    try {
+      await uploadQuizQuestionImage(card, file);
+    } catch (error) {
+      console.error("Quiz image upload failed.", error);
+      card.querySelector("[data-question-image-upload-status]").textContent = error.message;
+      showToast(error.message);
+    } finally {
+      event.target.value = "";
+    }
+    return;
+  }
   if (event.target.matches("[data-question-type], [data-question-manual]")) {
     updateQuizQuestionEditorFields(event.target.closest("[data-quiz-question]"));
     return;
