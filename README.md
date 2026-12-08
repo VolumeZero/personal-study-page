@@ -27,13 +27,13 @@ docker compose down
 - Add timed lectures, labs, exams, and other events; set events to repeat weekly.
 - Assign each class a color so its events are easy to tell apart.
 - Practice the built-in cabling safety quiz, which is stored in SQLite.
-- Import other quizzes as JSON, assign them to a class on import, and change that class later.
+- Import other quizzes as `.quiz` packages, assign them to a class on import, and change that class later.
 - Edit quiz titles, question wording, options, answers, AI footnotes, and review notes in Quiz Lab; questions can be added or removed.
 - Best quiz results are saved in SQLite and can be reviewed from each quiz card after completing a practice run.
 - Filter quizzes by class, delete individual quizzes, or delete all quizzes assigned to a class.
 - Deleting a class also removes its assignments, calendar events, and assigned quizzes.
 - The overview features a stable daily quiz pick from the quiz library.
-- Export any quiz as an individual JSON file from its quiz card.
+- Export any quiz as an individual `.quiz` package from its quiz card.
 - Save an in-progress quiz and resume it later from Quiz Lab; progress is saved in SQLite.
 - Create quizzes manually, save incomplete quiz drafts, and finish them later from Quiz Lab; drafts are saved in SQLite.
 - Choose from 15 color palettes in Settings; your selection is saved in SQLite and follows your workspace across devices.
@@ -53,8 +53,8 @@ progress are migrated from this browser into SQLite. The old browser keys are
 removed after the server confirms the migration.
 
 The built-in cabling quiz is added to SQLite automatically if it is not already
-there. Imported quizzes are also stored in SQLite; JSON files are only needed as
-files you select when importing or exporting.
+there. Imported quizzes are stored in SQLite, and quiz package images are stored
+on disk under `data/quizzes/`.
 
 Open **Calendar** to move between months, see assignment due dates, and add or
 edit class events. Events have a start and end time and can repeat weekly; an
@@ -116,29 +116,36 @@ against your lecture notes or instructor.
 
 1. Give your AI the study PDF or notes and the instructions in [AI.md](./AI.md).
    Ask it to preserve the question order, avoid guessing uncertain answers, and
-   return one valid JSON object without Markdown fences. For example:
+   return one valid `quiz.json` object without Markdown fences. For example:
 
    > Follow the attached AI.md instructions to convert this study material into
-   > a Fieldnotes quiz. Preserve the questions and their order. Mark uncertain
-   > answers for manual review. Return only the quiz JSON.
+   > a Fieldnotes quiz package. Preserve the questions and their order. Mark uncertain
+   > answers for manual review. Return only the quiz.json content.
 
-2. Save or download the generated quiz as a `.json` file somewhere you can find
-   it. There is no required folder and it does not need to be added to the project.
+2. Save the quiz as a `.quiz` package (ZIP archive) with `quiz.json` at the root
+   and optional files under `images/`.
 3. In Fieldnotes, open **Quiz lab** and press **Import quiz**. Choose the class
-   and JSON file in the dialog, then press **Import quiz** to confirm.
+   and `.quiz` file in the dialog, then press **Import quiz** to confirm.
 
 The app validates and saves imported quizzes in SQLite at
-`data/fieldnotes.sqlite3`. The JSON file can stay anywhere on your device;
-selecting it in Quiz Lab imports it to your workspace.
+`data/fieldnotes.sqlite3`, and stores image files in `data/quizzes/`. The package
+file can stay anywhere on your device; selecting it in Quiz Lab imports it to your
+workspace.
 
-## Quiz JSON format
+## Quiz package format
 
-Each quiz is a JSON object with a `title` and a non-empty `questions` array. Every
-question has a `type` (`multiple-choice`, `boolean`, or `short-answer`) and `text`.
-Multiple-choice and boolean questions also have `options`; questions are auto-graded
-with `answer` (a string or array of accepted strings). Set `manualReview` to `true`
-for a question that should be self-graded instead. Optional fields include `id`,
-`category`, `description`, `source`, `explanation`, and `reviewPrompt`.
+Each `.quiz` file is a ZIP archive with:
+
+- `quiz.json` (required): a quiz JSON object with a `title` and a non-empty `questions` array.
+- `images/` (optional): image files used by quiz questions.
+
+Every question has a `type` (`multiple-choice`, `boolean`, or `short-answer`) and
+`text`. Multiple-choice and boolean questions also have `options`; questions are
+auto-graded with `answer` (a string or array of accepted strings). Set `manualReview`
+to `true` for a question that should be self-graded instead. Optional fields include
+`id`, `category`, `description`, `source`, `explanation`, and `reviewPrompt`.
+For image questions, use `image` (path relative to `images/`) and `imageAlt`
+(required when `image` is present).
 
 For detailed instructions and a complete example for AI-generated quizzes, see
 [AI.md](./AI.md).

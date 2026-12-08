@@ -281,6 +281,24 @@ function escapeHtml(value = "") {
   })[char]);
 }
 
+function isValidQuizImagePath(value) {
+  if (typeof value !== "string") return false;
+  const normalized = value.replace(/\\/g, "/").trim().replace(/^\/+/, "");
+  if (!normalized || normalized.includes("\0")) return false;
+  if (normalized.startsWith("http://") || normalized.startsWith("https://")) return false;
+  return normalized.split("/").every((part) => part && part !== "." && part !== "..");
+}
+
+function quizImageUrl(quizId, imagePath) {
+  return `/api/quizzes/images?quizId=${encodeURIComponent(quizId)}&name=${encodeURIComponent(imagePath)}`;
+}
+
+function renderQuizQuestionImage(quiz, question) {
+  if (!question?.image || !isValidQuizImagePath(question.image) || !quiz?.id) return "";
+  const alt = question.imageAlt || "";
+  return `<figure class="quiz-question-image"><img src="${quizImageUrl(quiz.id, question.image)}" alt="${escapeHtml(alt)}" loading="lazy">${question.imageAlt ? `<figcaption>${escapeHtml(question.imageAlt)}</figcaption>` : ""}</figure>`;
+}
+
 function showToast(message) {
   toast.textContent = message;
   toast.classList.add("visible");
@@ -1059,7 +1077,7 @@ function renderQuizzes() {
     const practiceActions = pausedProgress
       ? `<button class="button button-primary button-small quiz-resume-button" data-resume-quiz="${escapeHtml(quiz.id)}">Resume quiz <span>↗</span></button><button class="button button-quiet button-small" data-start-quiz="${escapeHtml(quiz.id)}">Start over</button>`
       : `<button class="button button-primary button-small" data-start-quiz="${escapeHtml(quiz.id)}">Start practice <span>↗</span></button>`;
-    return `<article class="quiz-card"><div class="quiz-tag">${escapeHtml(badgeLabel)}</div><h3>${escapeHtml(quiz.title)}</h3><p>${escapeHtml(quiz.description || "A quick practice session to help it stick.")}</p><div class="quiz-meta"><span>${quiz.questions.length} QUESTIONS</span><span>·</span><span>SELF-PACED</span></div><div class="quiz-assignment"><label>Class<select data-quiz-class="${escapeHtml(quiz.id)}"><option value="">Unassigned</option>${classOptions}</select></label></div><div class="quiz-card-actions">${practiceActions}<button class="button button-quiet button-small" data-edit-quiz="${escapeHtml(quiz.id)}">Edit</button></div><div class="quiz-card-secondary-actions"><button class="button button-quiet button-small" data-export-quiz="${escapeHtml(quiz.id)}">↓ Export JSON</button>${bestResultButton}<button class="button button-danger button-small" data-delete-quiz="${escapeHtml(quiz.id)}" aria-label="Delete ${escapeHtml(quiz.title)}">Delete</button></div>${quiz.answerKeyNote ? `<div class="quiz-warning">${escapeHtml(quiz.answerKeyNote)}</div>` : ""}</article>`;
+    return `<article class="quiz-card"><div class="quiz-tag">${escapeHtml(badgeLabel)}</div><h3>${escapeHtml(quiz.title)}</h3><p>${escapeHtml(quiz.description || "A quick practice session to help it stick.")}</p><div class="quiz-meta"><span>${quiz.questions.length} QUESTIONS</span><span>·</span><span>SELF-PACED</span></div><div class="quiz-assignment"><label>Class<select data-quiz-class="${escapeHtml(quiz.id)}"><option value="">Unassigned</option>${classOptions}</select></label></div><div class="quiz-card-actions">${practiceActions}<button class="button button-quiet button-small" data-edit-quiz="${escapeHtml(quiz.id)}">Edit</button></div><div class="quiz-card-secondary-actions"><button class="button button-quiet button-small" data-export-quiz="${escapeHtml(quiz.id)}">↓ Export .quiz</button>${bestResultButton}<button class="button button-danger button-small" data-delete-quiz="${escapeHtml(quiz.id)}" aria-label="Delete ${escapeHtml(quiz.title)}">Delete</button></div>${quiz.answerKeyNote ? `<div class="quiz-warning">${escapeHtml(quiz.answerKeyNote)}</div>` : ""}</article>`;
   }).join("");
   const filteredClass = workspace.classes.find((item) => item.id === quizClassFilter);
   const filteredClassQuizzes = filteredClass
@@ -1070,13 +1088,13 @@ function renderQuizzes() {
     : "";
   const emptyMessage = quizLibrary.length
     ? "No quizzes match this class category."
-    : "No quizzes available. Import a quiz JSON file below.";
+    : "No quizzes available. Import a .quiz package below.";
   const actions = `<div class="quiz-page-actions"><button class="button button-primary" type="button" data-create-manual-quiz>＋ Create quiz</button><button class="button button-quiet" type="button" data-quiz-help>How to create & add a quiz</button></div>`;
   app.innerHTML = `${pageHeading("PRACTICE MAKES IT STICK", "Quiz lab.", "Low-pressure practice to help the ideas click.", actions)}
     ${renderQuizDrafts()}
     <div class="quiz-filter-bar"><label>Class category<select id="quiz-class-filter">${filterOptions}</select></label>${bulkDeleteButton}</div>
     <div class="quiz-grid">${cards || `<div class="section-card empty-state">${emptyMessage}</div>`}</div>
-    <div class="import-panel"><div><strong>Bring in another quiz</strong>Choose a class and JSON file to add a quiz to your library.</div><button class="button button-quiet button-small" type="button" data-open-quiz-import>Import quiz <span>↗</span></button></div>`;
+    <div class="import-panel"><div><strong>Bring in another quiz</strong>Choose a class and .quiz package to add a quiz to your library.</div><button class="button button-quiet button-small" type="button" data-open-quiz-import>Import quiz <span>↗</span></button></div>`;
 }
 
 function renderQuizQuestionEditor(question, index) {
@@ -1097,6 +1115,8 @@ function renderQuizQuestionEditor(question, index) {
     <label class="question-answer-row">Accepted answers<textarea data-question-short-answer rows="2" placeholder="One accepted answer per line">${escapeHtml(answer)}</textarea><span class="form-hint">Answer matching ignores case and punctuation.</span></label>
     <label class="question-review-toggle"><input data-question-manual type="checkbox" ${isManualReview ? "checked" : ""}> Learner will self-review this question</label>
     <label class="question-review-prompt-row">Self-review prompt<textarea data-question-review-prompt rows="2" placeholder="What should the learner check?">${escapeHtml(question.reviewPrompt ?? "")}</textarea></label>
+    <label>Image file <span class="optional">(optional)</span><input data-question-image value="${escapeHtml(question.image ?? "")}" placeholder="network-topologies.png"></label>
+    <label>Image description <span class="optional">(required when image is set)</span><input data-question-image-alt value="${escapeHtml(question.imageAlt ?? "")}" placeholder="Describe what the image shows"></label>
     <label>Explanation <span class="optional">(optional)</span><textarea data-question-explanation rows="2">${escapeHtml(question.explanation ?? "")}</textarea></label>
     <button class="button button-danger button-small" type="button" data-remove-quiz-question>Remove question</button>
   </fieldset>`;
@@ -1188,6 +1208,8 @@ function readQuizEditor(form, originalQuiz) {
     delete question.answer;
     delete question.manualReview;
     delete question.reviewPrompt;
+    delete question.image;
+    delete question.imageAlt;
     if (type !== "short-answer") {
       question.options = type === "boolean"
         ? ["True", "False"]
@@ -1203,6 +1225,12 @@ function readQuizEditor(form, originalQuiz) {
     } else {
       const answers = card.querySelector("[data-question-short-answer]").value.split("\n").map((answer) => answer.trim()).filter(Boolean);
       question.answer = answers.length === 1 ? answers[0] : answers;
+    }
+    const image = card.querySelector("[data-question-image]").value.trim();
+    const imageAlt = card.querySelector("[data-question-image-alt]").value.trim();
+    if (image) {
+      question.image = image.replace(/\\/g, "/").replace(/^\/+/, "");
+      question.imageAlt = imageAlt;
     }
     updatedQuiz.questions.push(question);
   }
@@ -1255,6 +1283,19 @@ async function saveQuizEdits(form) {
     if (question.type === "short-answer" && !question.manualReview
       && !(Array.isArray(question.answer) ? question.answer.length : Boolean(question.answer))) {
       showToast(`Add at least one accepted answer for question ${index + 1}.`);
+      return;
+    }
+    if (question.image) {
+      if (!isValidQuizImagePath(question.image)) {
+        showToast(`Question ${index + 1} image must be a relative file path under images/.`);
+        return;
+      }
+      if (!question.imageAlt) {
+        showToast(`Question ${index + 1} needs an image description.`);
+        return;
+      }
+    } else if (question.imageAlt) {
+      showToast(`Question ${index + 1} has an image description but no image path.`);
       return;
     }
   }
@@ -1316,7 +1357,7 @@ function openQuizImportDialog() {
   const form = document.querySelector("#quiz-import-form");
   form.reset();
   form.elements.classId.innerHTML = `<option value="">Unassigned</option>${workspace.classes.map((item) => `<option value="${escapeHtml(item.id)}">${escapeHtml(item.name)}</option>`).join("")}`;
-  document.querySelector("#quiz-file-name").textContent = "No JSON file selected";
+  document.querySelector("#quiz-file-name").textContent = "No .quiz file selected";
   document.querySelector("#quiz-import-confirm").disabled = true;
   document.querySelector("#quiz-import-dialog").showModal();
 }
@@ -1325,21 +1366,24 @@ async function importQuiz(form) {
   const file = form.elements.file.files?.[0];
   if (!file) return;
   try {
-    const quiz = JSON.parse(await file.text());
-    if (!validateQuiz(quiz)) throw new Error("This file is not a valid Fieldnotes quiz. Check the quiz JSON format.");
-    quiz.id = quiz.id || makeId();
-    if (quizLibrary.some((item) => item.id === quiz.id)) quiz.id = makeId();
     const classId = form.elements.classId.value;
-    workspace.quizzes.push(quiz);
-    if (classId) workspace.quizClasses[quiz.id] = classId;
-    if (!await persistWorkspace()) return;
-    quizLibrary.push(quiz);
+    const response = await fetch(`/api/quizzes/import?classId=${encodeURIComponent(classId)}`, {
+      method: "POST",
+      headers: { "X-Fieldnotes-File-Name": file.name },
+      body: file
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || `Quiz import failed with status ${response.status}.`);
+    const quiz = data.quiz;
+    if (!validateQuiz(quiz)) throw new Error("That quiz package was imported but failed validation.");
+    workspace = await readServerWorkspace();
+    quizLibrary = workspace.quizzes.filter(validateQuiz);
     form.closest("dialog").close();
     renderQuizzes();
     showToast("Quiz imported and saved to your server.");
   } catch (error) {
     console.error("Quiz import failed.", error);
-    showToast(error instanceof SyntaxError ? "That file is not valid JSON." : error.message);
+    showToast(error.message);
   }
 }
 
@@ -1407,9 +1451,10 @@ function renderQuizQuestion() {
   const body = question.type === "multiple-choice" || question.type === "boolean"
     ? `<div class="question-options">${question.options.map((option, index) => `<label class="option-row"><input type="radio" name="answer" value="${escapeHtml(option)}" ${value === option ? "checked" : ""}><span>${escapeHtml(option)}</span></label>`).join("")}</div>`
     : `<textarea class="answer-input" name="answer" placeholder="Write what you remember…">${escapeHtml(value)}</textarea>`;
+  const image = renderQuizQuestionImage(activeQuiz, question);
   const percent = Math.round(((quizIndex + 1) / activeQuiz.questions.length) * 100);
   app.innerHTML = `${pageHeading("TAKE A BREATH · YOU’VE GOT THIS", escapeHtml(activeQuiz.title), escapeHtml(activeQuiz.description || "Take your time. You can move back and forth through the questions."))}
-    <section class="quiz-run-card"><div class="quiz-run-top"><span>QUESTION ${quizIndex + 1} OF ${activeQuiz.questions.length}</span><span>${percent}%</span></div><div class="progress-track"><div class="progress-fill" style="width:${percent}%"></div></div><h2 class="question-prompt">${escapeHtml(question.text)}</h2>${body}<div class="quiz-nav"><button class="button button-quiet" data-pause-quiz>Save &amp; exit</button><div class="quiz-nav-steps"><button class="button button-quiet" data-quiz-prev ${quizIndex === 0 ? "disabled" : ""}>← Previous</button><button class="button button-primary" data-quiz-next>${quizIndex === activeQuiz.questions.length - 1 ? "See my results" : "Next question"} <span>→</span></button></div></div></section>`;
+    <section class="quiz-run-card"><div class="quiz-run-top"><span>QUESTION ${quizIndex + 1} OF ${activeQuiz.questions.length}</span><span>${percent}%</span></div><div class="progress-track"><div class="progress-fill" style="width:${percent}%"></div></div><h2 class="question-prompt">${escapeHtml(question.text)}</h2>${image}${body}<div class="quiz-nav"><button class="button button-quiet" data-pause-quiz>Save &amp; exit</button><div class="quiz-nav-steps"><button class="button button-quiet" data-quiz-prev ${quizIndex === 0 ? "disabled" : ""}>← Previous</button><button class="button button-primary" data-quiz-next>${quizIndex === activeQuiz.questions.length - 1 ? "See my results" : "Next question"} <span>→</span></button></div></div></section>`;
 }
 
 function normalizeAnswer(value) {
@@ -1478,7 +1523,8 @@ function renderQuizResults() {
     const statusText = correct == null ? "SELF-REVIEW NEEDED" : correct ? "CORRECT" : "REVIEW THIS ONE";
     const key = Array.isArray(question.answer) ? question.answer.join(" / ") : question.answer;
     const manualActions = viewingBestResult ? "" : `<div class="manual-actions"><button class="${response?.manualCorrect === true ? "selected" : ""}" data-manual-grade="${index}" data-grade="true">I got it right</button><button class="${response?.manualCorrect === false ? "selected" : ""}" data-manual-grade="${index}" data-grade="false">I need to review</button></div>`;
-    return `<article class="result-row"><h3>${index + 1}. ${escapeHtml(question.text)}</h3><p class="result-answer"><strong>Your answer:</strong> ${escapeHtml(answer || "No answer")}</p>${question.manualReview ? `<p class="result-answer"><strong>Study prompt:</strong> ${escapeHtml(question.reviewPrompt || "Check your course notes for the expected answer.")}</p>${manualActions}` : `<p class="result-answer"><strong>Answer:</strong> ${escapeHtml(key || "Check your notes")}</p>`}${question.explanation ? `<p class="result-answer">${escapeHtml(question.explanation)}</p>` : ""}<span class="result-feedback ${status}">${statusText}</span></article>`;
+    const image = renderQuizQuestionImage(activeQuiz, question);
+    return `<article class="result-row"><h3>${index + 1}. ${escapeHtml(question.text)}</h3>${image}<p class="result-answer"><strong>Your answer:</strong> ${escapeHtml(answer || "No answer")}</p>${question.manualReview ? `<p class="result-answer"><strong>Study prompt:</strong> ${escapeHtml(question.reviewPrompt || "Check your course notes for the expected answer.")}</p>${manualActions}` : `<p class="result-answer"><strong>Answer:</strong> ${escapeHtml(key || "Check your notes")}</p>`}${question.explanation ? `<p class="result-answer">${escapeHtml(question.explanation)}</p>` : ""}<span class="result-feedback ${status}">${statusText}</span></article>`;
   }).join("");
   const scoreText = score.waiting ? `${score.correct} correct so far · ${score.waiting} need self-review` : `${score.correct} of ${score.total} correct`;
   const resultDate = bestResult ? new Date(bestResult.completedAt).toLocaleString() : "";
@@ -1611,7 +1657,10 @@ function validateQuiz(quiz) {
     const validText = typeof question.text === "string" && question.text.trim().length > 0;
     const validOptions = question.type === "short-answer" || (Array.isArray(question.options) && question.options.length > 1 && question.options.every((option) => typeof option === "string"));
     const validAnswer = question.manualReview === true || typeof question.answer === "string" || Array.isArray(question.answer);
-    return validType && validText && validOptions && validAnswer;
+    const validImage = question.image == null
+      ? !question.imageAlt
+      : isValidQuizImagePath(question.image) && typeof question.imageAlt === "string" && question.imageAlt.trim().length > 0;
+    return validType && validText && validOptions && validAnswer && validImage;
   });
 }
 
@@ -1679,13 +1728,25 @@ function downloadQuiz(quizId) {
     showToast("That quiz could not be found.");
     return;
   }
-  const blob = new Blob([`${JSON.stringify(quiz, null, 2)}\n`], { type: "application/json" });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = `${quiz.id || "fieldnotes-quiz"}.json`;
-  link.click();
-  URL.revokeObjectURL(url);
+  void (async () => {
+    try {
+      const response = await fetch(`/api/quizzes/export?id=${encodeURIComponent(quiz.id)}`);
+      if (!response.ok) {
+        const data = await response.json();
+        throw new Error(data.error || `Quiz export failed with status ${response.status}.`);
+      }
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `${quiz.id || "fieldnotes-quiz"}.quiz`;
+      link.click();
+      URL.revokeObjectURL(url);
+    } catch (error) {
+      console.error("Quiz export failed.", error);
+      showToast(error.message);
+    }
+  })();
 }
 
 document.addEventListener("click", async (event) => {
@@ -2114,7 +2175,7 @@ document.addEventListener("change", async (event) => {
   }
   if (event.target.id !== "quiz-file") return;
   const file = event.target.files?.[0];
-  document.querySelector("#quiz-file-name").textContent = file?.name || "No JSON file selected";
+  document.querySelector("#quiz-file-name").textContent = file?.name || "No .quiz file selected";
   document.querySelector("#quiz-import-confirm").disabled = !file;
 });
 

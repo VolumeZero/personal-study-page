@@ -2,8 +2,10 @@ import base64
 import binascii
 import datetime as dt
 import hashlib
+import io
 import json
 import logging
+import mimetypes
 import os
 import re
 import shutil
@@ -11,6 +13,7 @@ import sqlite3
 import threading
 import time
 import uuid
+import zipfile
 from contextlib import closing
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -32,9 +35,11 @@ VAPID_SUBJECT = os.environ.get("VAPID_SUBJECT", "mailto:fieldnotes@example.com")
 MAX_REQUEST_SIZE = 5 * 1024 * 1024
 MAX_NOTE_REQUEST_SIZE = 2 * 1024 * 1024
 MAX_NOTE_IMAGE_SIZE = 20 * 1024 * 1024
+MAX_QUIZ_PACKAGE_SIZE = 25 * 1024 * 1024
 MAX_SEARCH_QUERY_LENGTH = 200
 MAX_CALENDAR_REQUEST_SIZE = 32 * 1024
 NOTE_IMAGE_DIRECTORY = ".fieldnotes-images"
+QUIZ_IMAGE_DIRECTORY = "images"
 NOTE_IMAGE_TYPES = {
     "image/png": (".png", b"\x89PNG\r\n\x1a\n"),
     "image/jpeg": (".jpg", b"\xff\xd8\xff"),
@@ -47,6 +52,7 @@ NOTE_IMAGE_EXTENSIONS = {
     for content_type, (extension, _) in NOTE_IMAGE_TYPES.items()
 }
 NOTE_IMAGE_NAME = re.compile(r"^[a-f0-9]{32}\.(?:png|jpg|gif|webp)$")
+QUIZ_ASSET_PATH = (DATABASE_PATH.parent / "quizzes").resolve()
 CLASS_COLORS = ("#85e0c1", "#a7c8ff", "#f1c987", "#ff9a94", "#c0a2f5", "#9ed5db")
 EVENT_TYPES = {"lecture", "lab", "exam", "other"}
 REMINDER_TYPES = {"day_before", "due_date", "overdue_daily"}
@@ -120,6 +126,144 @@ def valid_note_image(content_type, image_data):
     if content_type == "image/webp":
         return len(image_data) >= 12 and image_data[:4] == signature and image_data[8:12] == b"WEBP"
     return image_data.startswith(signature)
+
+
+def quiz_assets_directory(quiz_id):
+    normalized_id = required_text(quiz_id, "Quiz id")
+    slug = re.sub(r"[^A-Za-z0-9._-]+", "-", normalized_id).strip("-._").lower() or "quiz"
+    folder_name = f"{slug}-{hashlib.sha256(normalized_id.encode('utf-8')).hexdigest()[:10]}"
+    directory = QUIZ_ASSET_PATH / folder_name
+    if directory.is_symlink() or QUIZ_ASSET_PATH.is_symlink():
+        raise ValueError("Symbolic links are not supported in quiz storage.")
+    if not directory.resolve().is_relative_to(QUIZ_ASSET_PATH):
+        raise ValueError("Invalid quiz storage path.")
+    return directory
+
+
+def normalize_quiz_image_reference(value, field):
+    if not isinstance(value, str):
+        raise ValueError(f"{field} must be a non-empty string.")
+    normalized = value.replace("\\", "/").strip().lstrip("/")
+    if not normalized:
+        raise ValueError(f"{field} must be a non-empty string.")
+    if "\0" in normalized:
+        raise ValueError(f"{field} contains invalid characters.")
+    parts = normalized.split("/")
+    if any(part in ("", ".", "..") for part in parts):
+        raise ValueError(f"{field} must be a relative path under images/.")
+    return "/".join(parts)
+
+
+def validate_quiz_question(question, *, allow_empty_text):
+    if not isinstance(question, dict):
+        raise ValueError("Each question must be an object.")
+    if question.get("type") not in {"multiple-choice", "boolean", "short-answer"}:
+        raise ValueError("Question type is not available.")
+    required_text(question.get("text", ""), "Question text", allow_empty=allow_empty_text)
+    required_text(question.get("explanation", ""), "Question explanation", allow_empty=True)
+    required_text(question.get("reviewPrompt", ""), "Question review prompt", allow_empty=True)
+    options = question.get("options", [])
+    if not isinstance(options, list) or any(not isinstance(option, str) for option in options):
+        raise ValueError("Question options must be an array of strings.")
+    answer = question.get("answer", "")
+    if not isinstance(answer, str) and not (
+        isinstance(answer, list) and all(isinstance(item, str) for item in answer)
+    ):
+        raise ValueError("Question answers must be strings or an array of strings.")
+    if "manualReview" in question and type(question["manualReview"]) is not bool:
+        raise ValueError("Question manualReview must be true or false.")
+    if "image" in question:
+        normalize_quiz_image_reference(question["image"], "Question image")
+        required_text(
+            question.get("imageAlt", ""),
+            "Question imageAlt",
+            allow_empty=allow_empty_text,
+        )
+    elif "imageAlt" in question and question["imageAlt"] not in ("", None):
+        raise ValueError("Question imageAlt requires a matching image path.")
+
+
+def read_quiz_package_from_bytes(payload):
+    try:
+        archive = zipfile.ZipFile(io.BytesIO(payload))
+    except zipfile.BadZipFile as error:
+        raise ValueError("The .quiz file is not a valid ZIP archive.") from error
+    with archive:
+        file_names = [name for name in archive.namelist() if not name.endswith("/")]
+        if "quiz.json" not in file_names:
+            raise ValueError("The .quiz package must include quiz.json at the root.")
+        if len(file_names) > 500:
+            raise ValueError("The .quiz package contains too many files.")
+        try:
+            quiz_data = json.loads(archive.read("quiz.json").decode("utf-8"))
+        except KeyError as error:
+            raise ValueError("The .quiz package is missing quiz.json.") from error
+        except UnicodeDecodeError as error:
+            raise ValueError("quiz.json must be UTF-8 encoded.") from error
+        except json.JSONDecodeError as error:
+            raise ValueError("quiz.json is not valid JSON.") from error
+        if not isinstance(quiz_data, dict):
+            raise ValueError("quiz.json must be a JSON object.")
+
+        images = {}
+        for file_name in file_names:
+            normalized = file_name.replace("\\", "/")
+            if normalized == "quiz.json":
+                continue
+            parts = normalized.split("/")
+            if any(part in ("", ".", "..") for part in parts):
+                raise ValueError("The .quiz package contains an invalid file path.")
+            if parts[0] != QUIZ_IMAGE_DIRECTORY:
+                raise ValueError("Only quiz.json and files under images/ are allowed in .quiz packages.")
+            relative = "/".join(parts[1:])
+            if not relative:
+                continue
+            images[relative] = archive.read(file_name)
+        return quiz_data, images
+
+
+def build_quiz_package(quiz):
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("quiz.json", f"{json.dumps(quiz, ensure_ascii=False, indent=2)}\n")
+        image_directory = quiz_assets_directory(quiz["id"]) / QUIZ_IMAGE_DIRECTORY
+        if image_directory.exists():
+            for path in sorted(image_directory.rglob("*")):
+                if path.is_dir() or path.is_symlink():
+                    continue
+                relative = path.relative_to(image_directory).as_posix()
+                archive.write(path, f"{QUIZ_IMAGE_DIRECTORY}/{relative}")
+    return buffer.getvalue()
+
+
+def save_quiz_package_images(quiz_id, images):
+    directory = quiz_assets_directory(quiz_id)
+    if directory.exists():
+        shutil.rmtree(directory)
+    if not images:
+        return
+    image_root = directory / QUIZ_IMAGE_DIRECTORY
+    image_root.mkdir(parents=True, exist_ok=True)
+    for relative, image_bytes in images.items():
+        normalized = normalize_quiz_image_reference(relative, "Question image")
+        target = image_root.joinpath(*normalized.split("/"))
+        if target.is_symlink():
+            raise ValueError("Symbolic links are not supported in quiz storage.")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with target.open("wb") as file:
+            file.write(image_bytes)
+
+
+def read_quiz_image_bytes(quiz_id, image_name):
+    normalized = normalize_quiz_image_reference(image_name, "Question image name")
+    image = quiz_assets_directory(quiz_id) / QUIZ_IMAGE_DIRECTORY / Path(*normalized.split("/"))
+    if image.is_symlink():
+        raise ValueError("Symbolic links are not supported in quiz storage.")
+    resolved = image.resolve()
+    expected_root = (quiz_assets_directory(quiz_id) / QUIZ_IMAGE_DIRECTORY).resolve()
+    if not resolved.is_relative_to(expected_root):
+        raise ValueError("Invalid quiz image path.")
+    return image.read_bytes(), image.suffix.lower()
 
 
 def list_notes():
@@ -614,13 +758,20 @@ def validate_workspace(data):
             raise ValueError("Each quiz must be an object.")
         quiz_id = required_text(item.get("id"), "Quiz id")
         required_text(item.get("title"), "Quiz title")
+        required_text(item.get("description", ""), "Quiz description", allow_empty=True)
+        required_text(item.get("category", ""), "Quiz category", allow_empty=True)
+        if "source" in item:
+            required_text(item.get("source", ""), "Quiz source", allow_empty=True)
         answer_key_note = required_text(
             item.get("answerKeyNote", ""), "Quiz AI footnote", allow_empty=True
         )
         if len(answer_key_note) > 2000:
             raise ValueError("Quiz AI footnotes are limited to 2,000 characters.")
-        if not isinstance(item.get("questions"), list) or not item["questions"]:
+        questions = item.get("questions")
+        if not isinstance(questions, list) or not questions:
             raise ValueError("Each quiz must contain a non-empty questions array.")
+        for question in questions:
+            validate_quiz_question(question, allow_empty_text=False)
         if quiz_id in quiz_ids:
             raise ValueError("Quiz ids must be unique.")
         quiz_ids.add(quiz_id)
@@ -681,23 +832,7 @@ def validate_workspace(data):
             raise ValueError("Quiz draft ids must be unique and separate from saved quiz ids.")
         draft_ids.add(draft_id)
         for question in questions:
-            if not isinstance(question, dict):
-                raise ValueError("Each draft question must be an object.")
-            if question.get("type") not in {"multiple-choice", "boolean", "short-answer"}:
-                raise ValueError("Draft question type is not available.")
-            required_text(question.get("text", ""), "Draft question text", allow_empty=True)
-            required_text(question.get("explanation", ""), "Draft question explanation", allow_empty=True)
-            required_text(question.get("reviewPrompt", ""), "Draft question review prompt", allow_empty=True)
-            options = question.get("options", [])
-            if not isinstance(options, list) or any(not isinstance(option, str) for option in options):
-                raise ValueError("Draft question options must be an array of strings.")
-            answer = question.get("answer", "")
-            if not isinstance(answer, str) and not (
-                isinstance(answer, list) and all(isinstance(item, str) for item in answer)
-            ):
-                raise ValueError("Draft question answers must be strings or an array of strings.")
-            if "manualReview" in question and type(question["manualReview"]) is not bool:
-                raise ValueError("Draft question manualReview must be true or false.")
+            validate_quiz_question(question, allow_empty_text=True)
         json.dumps(draft, ensure_ascii=False)
 
     quizzes_by_id = {quiz["id"]: quiz for quiz in quizzes}
@@ -1293,6 +1428,119 @@ def delete_calendar_event(event_id):
     return result.rowcount > 0
 
 
+def validate_importable_quiz(quiz):
+    if not isinstance(quiz, dict):
+        raise ValueError("The quiz file must contain one JSON object.")
+    if "id" in quiz and quiz["id"] not in (None, ""):
+        required_text(quiz["id"], "Quiz id")
+    required_text(quiz.get("title"), "Quiz title")
+    required_text(quiz.get("description", ""), "Quiz description", allow_empty=True)
+    required_text(quiz.get("category", ""), "Quiz category", allow_empty=True)
+    required_text(quiz.get("source", ""), "Quiz source", allow_empty=True)
+    answer_key_note = required_text(quiz.get("answerKeyNote", ""), "Quiz AI footnote", allow_empty=True)
+    if len(answer_key_note) > 2000:
+        raise ValueError("Quiz AI footnotes are limited to 2,000 characters.")
+    questions = quiz.get("questions")
+    if not isinstance(questions, list) or not questions:
+        raise ValueError("Each quiz must contain a non-empty questions array.")
+    for index, question in enumerate(questions, start=1):
+        validate_quiz_question(question, allow_empty_text=False)
+        question_type = question.get("type")
+        manual_review = question.get("manualReview") is True
+        if question_type in {"multiple-choice", "boolean"}:
+            options = question.get("options", [])
+            if len(options) < 2 or len(set(options)) != len(options):
+                raise ValueError(f"Question {index} needs at least two unique options.")
+        if question_type == "multiple-choice" and not manual_review:
+            if question.get("answer") not in question.get("options", []):
+                raise ValueError(f"Question {index} answer must match one of its options.")
+        if question_type == "boolean":
+            if question.get("options") != ["True", "False"]:
+                raise ValueError(f"Question {index} must use options ['True', 'False'].")
+            if not manual_review and question.get("answer") not in {"True", "False"}:
+                raise ValueError(f"Question {index} answer must be True or False.")
+        if question_type == "short-answer" and not manual_review:
+            answer = question.get("answer")
+            if isinstance(answer, list) and not answer:
+                raise ValueError(f"Question {index} needs at least one accepted answer.")
+            if isinstance(answer, str) and not answer.strip():
+                raise ValueError(f"Question {index} needs at least one accepted answer.")
+
+
+def remove_quiz_assets(quiz_ids):
+    for quiz_id in quiz_ids:
+        try:
+            directory = quiz_assets_directory(quiz_id)
+            if directory.exists():
+                shutil.rmtree(directory)
+        except OSError:
+            logging.warning("Could not remove quiz assets for quiz %s.", quiz_id, exc_info=True)
+        except ValueError:
+            logging.warning("Could not resolve quiz asset path for quiz %s.", quiz_id, exc_info=True)
+
+
+def save_imported_quiz(payload, file_name, class_id):
+    extension = Path(file_name or "").suffix.lower()
+    if extension == ".json":
+        try:
+            quiz = json.loads(payload.decode("utf-8"))
+        except UnicodeDecodeError as error:
+            raise ValueError("Quiz JSON must be UTF-8 encoded.") from error
+        except json.JSONDecodeError as error:
+            raise ValueError("That file is not valid JSON.") from error
+        package_images = {}
+    elif extension in {".quiz", ".zip"}:
+        quiz, package_images = read_quiz_package_from_bytes(payload)
+    else:
+        raise ValueError("Import a .quiz package or a .json quiz file.")
+
+    validate_importable_quiz(quiz)
+    referenced_images = {
+        normalize_quiz_image_reference(question["image"], "Question image")
+        for question in quiz["questions"]
+        if "image" in question
+    }
+    if referenced_images - set(package_images):
+        missing = sorted(referenced_images - set(package_images))[0]
+        raise ValueError(
+            f"The quiz references images/{missing}, but that file is missing from the package."
+        )
+
+    with closing(connect_database()) as connection:
+        if class_id:
+            if connection.execute(
+                "SELECT 1 FROM classes WHERE id = ?",
+                (class_id,),
+            ).fetchone() is None:
+                raise ValueError("Choose a class that still exists.")
+        candidate_id = quiz.get("id", "").strip() if isinstance(quiz.get("id"), str) else ""
+        if not candidate_id:
+            candidate_id = f"quiz-{uuid.uuid4().hex[:12]}"
+        quiz_id = candidate_id
+        while connection.execute("SELECT 1 FROM quizzes WHERE id = ?", (quiz_id,)).fetchone():
+            quiz_id = f"{candidate_id}-{uuid.uuid4().hex[:6]}"
+        quiz["id"] = quiz_id
+
+    save_quiz_package_images(quiz["id"], package_images)
+    try:
+        with closing(connect_database()) as connection:
+            with connection:
+                connection.execute(
+                    "INSERT INTO quizzes (id, data) VALUES (?, ?)",
+                    (quiz["id"], json.dumps(quiz, ensure_ascii=False)),
+                )
+                connection.execute("DELETE FROM quiz_classes WHERE quiz_id = ?", (quiz["id"],))
+                if class_id:
+                    connection.execute(
+                        "INSERT INTO quiz_classes (quiz_id, class_id) VALUES (?, ?)",
+                        (quiz["id"], class_id),
+                    )
+    except sqlite3.Error:
+        remove_quiz_assets([quiz["id"]])
+        raise
+    return quiz
+
+
 class FieldnotesHandler(SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=str(WEB_ROOT), **kwargs)
@@ -1320,6 +1568,63 @@ class FieldnotesHandler(SimpleHTTPRequestHandler):
 
     def do_GET(self):
         path = urlsplit(self.path).path
+        if path == "/api/quizzes/images":
+            query = parse_qs(urlsplit(self.path).query)
+            quiz_id = query.get("quizId", [""])[0]
+            image_name = query.get("name", [""])[0]
+            try:
+                body, suffix = read_quiz_image_bytes(quiz_id, image_name)
+                mime_type = mimetypes.types_map.get(suffix, "application/octet-stream")
+                self.send_response(200)
+                self.send_header("Content-Type", mime_type)
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.end_headers()
+                self.wfile.write(body)
+            except ValueError as error:
+                self.send_json(400, {"error": str(error)})
+            except FileNotFoundError:
+                self.send_json(404, {"error": "Quiz image not found."})
+            except OSError:
+                logging.exception("Could not read a quiz image.")
+                self.send_json(500, {"error": "Could not read the quiz image."})
+            return
+        if path == "/api/quizzes/export":
+            query = parse_qs(urlsplit(self.path).query)
+            quiz_id = query.get("id", [""])[0]
+            try:
+                required_text(quiz_id, "Quiz id")
+                with closing(connect_database()) as connection:
+                    row = connection.execute(
+                        "SELECT data FROM quizzes WHERE id = ?",
+                        (quiz_id,),
+                    ).fetchone()
+                if row is None:
+                    self.send_json(404, {"error": "Quiz not found."})
+                    return
+                quiz = json.loads(row["data"])
+                package = build_quiz_package(quiz)
+                raw_name = str(quiz.get("id", "fieldnotes-quiz"))
+                safe_name = re.sub(r'[^A-Za-z0-9._-]+', "-", raw_name).strip("-._") or "fieldnotes-quiz"
+                filename = f"{safe_name}.quiz"
+                self.send_response(200)
+                self.send_header("Content-Type", "application/zip")
+                self.send_header("Content-Length", str(len(package)))
+                self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.end_headers()
+                self.wfile.write(package)
+            except ValueError as error:
+                self.send_json(400, {"error": str(error)})
+            except sqlite3.Error:
+                logging.exception("Could not read a quiz for export.")
+                self.send_json(500, {"error": "Could not export that quiz."})
+            except OSError:
+                logging.exception("Could not build a quiz package.")
+                self.send_json(500, {"error": "Could not export that quiz."})
+            return
         if path == "/api/notes":
             try:
                 self.send_json(200, list_notes())
@@ -1430,6 +1735,33 @@ class FieldnotesHandler(SimpleHTTPRequestHandler):
 
     def do_POST(self):
         path = urlsplit(self.path).path
+        if path == "/api/quizzes/import":
+            query = parse_qs(urlsplit(self.path).query)
+            class_id = query.get("classId", [""])[0]
+            file_name = self.headers.get("X-Fieldnotes-File-Name", "")
+            try:
+                try:
+                    content_length = int(self.headers.get("Content-Length", "0"))
+                except ValueError as error:
+                    raise ValueError("Invalid Content-Length.") from error
+                if content_length <= 0 or content_length > MAX_QUIZ_PACKAGE_SIZE:
+                    raise ValueError(
+                        f"Quiz imports must be between 1 byte and {MAX_QUIZ_PACKAGE_SIZE} bytes."
+                    )
+                payload = self.rfile.read(content_length)
+                if len(payload) != content_length:
+                    raise ValueError("The uploaded quiz file was incomplete.")
+                quiz = save_imported_quiz(payload, file_name, class_id)
+                self.send_json(201, {"quiz": quiz})
+            except ValueError as error:
+                self.send_json(400, {"error": str(error)})
+            except sqlite3.Error:
+                logging.exception("Could not import a quiz package.")
+                self.send_json(500, {"error": "Could not import that quiz."})
+            except OSError:
+                logging.exception("Could not save an imported quiz package.")
+                self.send_json(500, {"error": "Could not import that quiz."})
+            return
         if path == "/api/notes/images":
             query = parse_qs(urlsplit(self.path).query)
             relative_path = query.get("path", [""])[0]
@@ -1628,11 +1960,17 @@ class FieldnotesHandler(SimpleHTTPRequestHandler):
                     )
 
         try:
+            removed_quiz_ids = set()
             with connection:
                 existing_class_ids = {
                     row["id"] for row in connection.execute("SELECT id FROM classes")
                 }
+                existing_quiz_ids = {
+                    row["id"] for row in connection.execute("SELECT id FROM quizzes")
+                }
                 incoming_class_ids = {item["id"] for item in data["classes"]}
+                incoming_quiz_ids = {item["id"] for item in data["quizzes"]}
+                removed_quiz_ids = existing_quiz_ids - incoming_quiz_ids
                 for item in data["classes"]:
                     if item["id"] in existing_class_ids:
                         continue
@@ -1730,6 +2068,8 @@ class FieldnotesHandler(SimpleHTTPRequestHandler):
                         ),
                     ],
                 )
+            if removed_quiz_ids:
+                remove_quiz_assets(removed_quiz_ids)
         except FileExistsError:
             cleanup_created_note_folders()
             self.send_json(409, {"error": "A file already exists with a new class notes folder name."})
