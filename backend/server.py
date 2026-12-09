@@ -15,8 +15,11 @@ import tempfile
 import threading
 import time
 import uuid
+import warnings
 import zipfile
 from contextlib import closing
+from email import policy as email_policy
+from email.parser import BytesParser
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.error import HTTPError, URLError
@@ -40,6 +43,12 @@ MAX_NOTE_REQUEST_SIZE = 2 * 1024 * 1024
 MAX_NOTE_IMAGE_SIZE = 20 * 1024 * 1024
 MAX_QUIZ_PACKAGE_SIZE = 25 * 1024 * 1024
 MAX_DOCX_CONVERSION_SIZE = 25 * 1024 * 1024
+MAX_IMAGE_PDF_REQUEST_SIZE = 105 * 1024 * 1024
+MAX_IMAGE_PDF_TOTAL_SIZE = 100 * 1024 * 1024
+MAX_IMAGE_PDF_FILE_SIZE = 20 * 1024 * 1024
+MAX_IMAGE_PDF_FILES = 20
+MAX_IMAGE_PDF_IMAGE_PIXELS = 40_000_000
+MAX_IMAGE_PDF_TOTAL_PIXELS = 120_000_000
 MAX_CONVERTED_PDF_SIZE = 100 * 1024 * 1024
 MAX_DOCX_UNCOMPRESSED_SIZE = 100 * 1024 * 1024
 DOCX_CONVERSION_TIMEOUT = 90
@@ -1722,6 +1731,121 @@ def convert_docx_to_pdf(payload):
         return pdf_data
 
 
+def parse_image_pdf_upload(content_type, payload):
+        if not content_type.lower().startswith("multipart/form-data;"):
+            raise ValueError("Upload images using the image selection form.")
+        if "\r" in content_type or "\n" in content_type:
+            raise ValueError("The image upload is invalid.")
+        try:
+            headers = (
+                f"Content-Type: {content_type}\r\nMIME-Version: 1.0\r\n\r\n"
+            ).encode("latin-1")
+        except UnicodeEncodeError as error:
+            raise ValueError("The image upload is invalid.") from error
+        message = BytesParser(policy=email_policy.default).parsebytes(headers + payload)
+        if not message.is_multipart():
+            raise ValueError("The image upload is invalid.")
+
+        images = []
+        total_size = 0
+        for part in message.iter_parts():
+            if (
+                part.get_content_disposition() != "form-data"
+                or part.get_param("name", header="content-disposition") != "images"
+                or not part.get_filename()
+            ):
+                continue
+            image_data = part.get_payload(decode=True) or b""
+            if not image_data or len(image_data) > MAX_IMAGE_PDF_FILE_SIZE:
+                raise ValueError("Each image must be between 1 byte and 20 MB.")
+            total_size += len(image_data)
+            if total_size > MAX_IMAGE_PDF_TOTAL_SIZE:
+                raise ValueError("The combined image upload must not exceed 100 MB.")
+            images.append(image_data)
+            if len(images) > MAX_IMAGE_PDF_FILES:
+                raise ValueError("Choose no more than 20 images at a time.")
+        if not images:
+            raise ValueError("Choose at least one image to convert.")
+        return images
+
+
+def convert_images_to_pdf(image_payloads):
+        try:
+            from PIL import Image, ImageOps
+        except ImportError as error:
+            raise RuntimeError("Image conversion support is not installed.") from error
+
+        supported_formats = {"BMP", "GIF", "JPEG", "PNG", "TIFF", "WEBP"}
+        page_width, page_height = 1654, 2339
+        margin = 80
+        pages = []
+        total_pixels = 0
+        try:
+            for image_payload in image_payloads:
+                try:
+                    with warnings.catch_warnings():
+                        warnings.simplefilter("error", Image.DecompressionBombWarning)
+                        with Image.open(io.BytesIO(image_payload)) as source:
+                            if source.format not in supported_formats:
+                                raise ValueError(
+                                    "Use JPG, PNG, GIF, WebP, BMP, or TIFF images."
+                                )
+                            image_pixels = source.width * source.height
+                            if (
+                                image_pixels > MAX_IMAGE_PDF_IMAGE_PIXELS
+                                or total_pixels + image_pixels > MAX_IMAGE_PDF_TOTAL_PIXELS
+                            ):
+                                raise ValueError(
+                                    "The selected images have too many pixels to convert safely."
+                                )
+                            total_pixels += image_pixels
+                            source.seek(0)
+                            image = ImageOps.exif_transpose(source)
+                            image.thumbnail(
+                                (page_width - margin * 2, page_height - margin * 2),
+                                Image.Resampling.LANCZOS,
+                            )
+                            page = Image.new("RGB", (page_width, page_height), "white")
+                            position = (
+                                (page_width - image.width) // 2,
+                                (page_height - image.height) // 2,
+                            )
+                            if image.mode in ("RGBA", "LA") or "transparency" in image.info:
+                                transparent_image = image.convert("RGBA")
+                                page.paste(transparent_image, position, transparent_image)
+                                transparent_image.close()
+                            else:
+                                page.paste(image.convert("RGB"), position)
+                            image.close()
+                            pages.append(page)
+                except (
+                    Image.DecompressionBombError,
+                    Image.DecompressionBombWarning,
+                    Image.UnidentifiedImageError,
+                    OSError,
+                ) as error:
+                    raise ValueError(
+                        "One of the selected files is not a supported or readable image."
+                    ) from error
+
+            output = io.BytesIO()
+            pages[0].save(
+                output,
+                format="PDF",
+                resolution=200.0,
+                save_all=True,
+                append_images=pages[1:],
+                quality=90,
+            )
+            pdf_data = output.getvalue()
+            if not pdf_data or len(pdf_data) > MAX_CONVERTED_PDF_SIZE:
+                raise ValueError("The converted PDF is too large to download.")
+            return pdf_data
+        finally:
+            for page in pages:
+                page.close()
+
+
 class FieldnotesHandler(SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=str(WEB_ROOT), **kwargs)
@@ -1981,6 +2105,44 @@ class FieldnotesHandler(SimpleHTTPRequestHandler):
             except OSError:
                 logging.exception("Could not run the DOCX converter.")
                 self.send_json(500, {"error": "The DOCX converter could not process this file."})
+            return
+        if path == "/api/convert/images-to-pdf":
+            try:
+                try:
+                    content_length = int(self.headers.get("Content-Length", "0"))
+                except ValueError as error:
+                    raise ValueError("Invalid Content-Length.") from error
+                if content_length <= 0 or content_length > MAX_IMAGE_PDF_REQUEST_SIZE:
+                    self.send_json(
+                        413,
+                        {"error": "The combined image upload must not exceed 100 MB."},
+                    )
+                    return
+                payload = self.rfile.read(content_length)
+                if len(payload) != content_length:
+                    raise ValueError("The image upload was incomplete.")
+                images = parse_image_pdf_upload(
+                    self.headers.get("Content-Type", ""), payload
+                )
+                pdf_data = convert_images_to_pdf(images)
+                self.send_response(200)
+                self.send_header("Content-Type", "application/pdf")
+                self.send_header("Content-Length", str(len(pdf_data)))
+                self.send_header(
+                    "Content-Disposition", 'attachment; filename="images-to-pdf.pdf"'
+                )
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.end_headers()
+                self.wfile.write(pdf_data)
+            except ValueError as error:
+                self.send_json(400, {"error": str(error)})
+            except RuntimeError as error:
+                logging.exception("Image to PDF conversion is unavailable.")
+                self.send_json(500, {"error": str(error)})
+            except OSError:
+                logging.exception("Could not run the image to PDF converter.")
+                self.send_json(500, {"error": "The selected images could not be converted."})
             return
         if path == "/api/quizzes/images":
             query = parse_qs(urlsplit(self.path).query)

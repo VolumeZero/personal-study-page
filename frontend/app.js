@@ -39,6 +39,11 @@ const app = document.querySelector("#app");
 const toast = document.querySelector("#toast");
 const titles = { dashboard: "Overview", classes: "My classes", assignments: "Assignments", calendar: "Calendar", quizzes: "Quiz lab", notes: "Notes", converter: "File converter", settings: "Settings", "quiz-run": "Quiz lab", "quiz-results": "Quiz results" };
 const MAX_DOCX_FILE_SIZE = 25 * 1024 * 1024;
+const MAX_IMAGE_PDF_FILE_COUNT = 20;
+const MAX_IMAGE_PDF_FILE_SIZE = 20 * 1024 * 1024;
+const MAX_IMAGE_PDF_TOTAL_SIZE = 100 * 1024 * 1024;
+const IMAGE_PDF_EXTENSIONS = new Set([".bmp", ".gif", ".jpeg", ".jpg", ".png", ".tif", ".tiff", ".webp"]);
+let selectedImageFiles = [];
 let page = "dashboard";
 let activeTheme = "network";
 let workspace = {
@@ -1858,17 +1863,206 @@ function renderSettings() {
 }
 
 function renderFileConverter() {
-  app.innerHTML = `${pageHeading("FILE UTILITIES", "File converter.", "Convert Word documents to PDF. Documents are processed on your server and discarded after conversion.")}
+  selectedImageFiles = [];
+  app.innerHTML = `${pageHeading("FILE UTILITIES", "File converter.", "Convert Word documents or photos to PDF. Files are processed on your server and discarded after conversion.")}
     <section class="section-card file-converter-card">
-      <div class="section-heading"><div><h2>Word to PDF</h2><p>Upload a .docx document and download the converted PDF.</p></div></div>
-      <div class="file-converter-form">
-        <label class="file-converter-label" for="docx-file-input">Choose a Word document</label>
-        <input id="docx-file-input" class="file-converter-input" type="file" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" aria-describedby="docx-converter-help docx-converter-status">
-        <p id="docx-converter-help" class="file-converter-help">DOCX only. Maximum file size: 25 MB.</p>
-        <button class="button button-primary" type="button" data-convert-docx disabled>Convert to PDF</button>
-        <p id="docx-converter-status" class="file-converter-status" role="status" aria-live="polite">Choose a file to begin.</p>
-      </div>
+      <section class="file-converter-tool">
+        <div class="section-heading"><div><h2>Word to PDF</h2><p>Upload a .docx document and download the converted PDF.</p></div></div>
+        <div class="file-converter-form">
+          <label class="file-converter-label" for="docx-file-input">Choose a Word document</label>
+          <input id="docx-file-input" class="file-converter-input" type="file" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" aria-describedby="docx-converter-help docx-converter-status">
+          <p id="docx-converter-help" class="file-converter-help">DOCX only. Maximum file size: 25 MB.</p>
+          <label class="file-converter-label" for="docx-output-name">PDF output name (optional)</label>
+          <input id="docx-output-name" class="file-converter-name-input" type="text" maxlength="100" placeholder="Defaults to the document name" autocomplete="off">
+          <button class="button button-primary" type="button" data-convert-docx disabled>Convert to PDF</button>
+          <p id="docx-converter-status" class="file-converter-status" role="status" aria-live="polite">Choose a file to begin.</p>
+        </div>
+      </section>
+      <section class="file-converter-tool">
+        <div class="section-heading"><div><h2>Images to PDF</h2><p>Combine photos or scans into a printable, multi-page PDF.</p></div></div>
+        <div class="file-converter-form">
+          <label class="file-converter-label" for="image-files-input">Choose images</label>
+          <input id="image-files-input" class="file-converter-input" type="file" accept="image/jpeg,image/png,image/gif,image/webp,image/bmp,image/tiff" multiple aria-describedby="image-converter-help image-converter-status">
+          <p id="image-converter-help" class="file-converter-help">JPG, PNG, GIF, WebP, BMP, or TIFF. Up to 20 images, 20 MB each, 100 MB total. Use the arrows to set page order.</p>
+          <ol id="image-converter-file-list" class="file-converter-file-list" aria-label="Selected image page order" hidden></ol>
+          <label class="file-converter-label" for="image-output-name">PDF output name (optional)</label>
+          <input id="image-output-name" class="file-converter-name-input" type="text" maxlength="100" placeholder="Leave blank for a unique name" autocomplete="off">
+          <button class="button button-primary" type="button" data-convert-images disabled>Convert images to PDF</button>
+          <p id="image-converter-status" class="file-converter-status" role="status" aria-live="polite">Choose one or more images to begin.</p>
+        </div>
+      </section>
     </section>`;
+}
+
+function isSupportedImageFile(file) {
+  const extension = file.name.toLowerCase().slice(file.name.lastIndexOf("."));
+  return IMAGE_PDF_EXTENSIONS.has(extension);
+}
+
+function imageConversionValidationError(files) {
+  if (!files.length) return "Choose at least one image.";
+  if (files.length > MAX_IMAGE_PDF_FILE_COUNT) return "Choose no more than 20 images at a time.";
+  if (files.some((file) => !isSupportedImageFile(file))) {
+    return "Choose JPG, PNG, GIF, WebP, BMP, or TIFF images.";
+  }
+  if (files.some((file) => file.size > MAX_IMAGE_PDF_FILE_SIZE)) {
+    return "Each image must be 20 MB or smaller.";
+  }
+  if (files.reduce((total, file) => total + file.size, 0) > MAX_IMAGE_PDF_TOTAL_SIZE) {
+    return "The combined image upload must not exceed 100 MB.";
+  }
+  return "";
+}
+
+function pdfDownloadName(input, fallback) {
+  const requestedName = input?.value.trim() || fallback;
+  const safeName = requestedName
+    .replace(/\.pdf$/i, "")
+    .replace(/[<>:"/\\|?*\u0000-\u001f]/g, "-")
+    .replace(/\s+/g, " ")
+    .replace(/[. ]+$/g, "")
+    .slice(0, 100)
+    .trim() || "converted-file";
+  if (input?.value.trim()) input.value = safeName;
+  return `${safeName}.pdf`;
+}
+
+function uniqueImagePdfName() {
+  const id = typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+    ? crypto.randomUUID()
+    : `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+  return `images-to-pdf-${id}`;
+}
+
+function updateImageSelectionUi() {
+  const button = app.querySelector("[data-convert-images]");
+  const status = app.querySelector("#image-converter-status");
+  if (!button || !status) return;
+  renderImageFileList(selectedImageFiles);
+  const validationError = imageConversionValidationError(selectedImageFiles);
+  button.disabled = Boolean(validationError);
+  status.dataset.error = selectedImageFiles.length && validationError ? "true" : "false";
+  status.textContent = selectedImageFiles.length
+    ? validationError || `Ready to convert ${selectedImageFiles.length} image${selectedImageFiles.length === 1 ? "" : "s"} in the listed order.`
+    : "Choose one or more images to begin.";
+}
+
+function moveSelectedImage(index, direction) {
+  const nextIndex = index + direction;
+  if (
+    !Number.isInteger(index)
+    || ![-1, 1].includes(direction)
+    || index < 0
+    || nextIndex < 0
+    || nextIndex >= selectedImageFiles.length
+  ) return;
+  [selectedImageFiles[index], selectedImageFiles[nextIndex]] = [
+    selectedImageFiles[nextIndex],
+    selectedImageFiles[index]
+  ];
+  updateImageSelectionUi();
+  const focusDirection = nextIndex === 0 ? 1 : nextIndex === selectedImageFiles.length - 1 ? -1 : direction;
+  app.querySelector(
+    `[data-move-image-file="${nextIndex}"][data-move-direction="${focusDirection}"]`
+  )?.focus();
+}
+
+async function convertSelectedImages() {
+  const fileInput = app.querySelector("#image-files-input");
+  const button = app.querySelector("[data-convert-images]");
+  const status = app.querySelector("#image-converter-status");
+  const files = [...selectedImageFiles];
+  if (!fileInput || !button || !status) return;
+  const validationError = imageConversionValidationError(files);
+  if (validationError) {
+    status.dataset.error = "true";
+    status.textContent = validationError;
+    return;
+  }
+
+  fileInput.disabled = true;
+  button.disabled = true;
+  button.textContent = "Converting…";
+  app.querySelectorAll("[data-remove-image-file]").forEach((removeButton) => {
+    removeButton.disabled = true;
+  });
+  status.dataset.error = "false";
+  status.textContent = `Converting ${files.length} image${files.length === 1 ? "" : "s"}…`;
+  try {
+    const formData = new FormData();
+    files.forEach((file) => formData.append("images", file, file.name));
+    const response = await fetch("/api/convert/images-to-pdf", {
+      method: "POST",
+      body: formData
+    });
+    if (!response.ok) {
+      const data = await response.json();
+      throw new Error(data.error || `Conversion failed with status ${response.status}.`);
+    }
+    const pdf = await response.blob();
+    if (!pdf.size || pdf.type !== "application/pdf") {
+      throw new Error("The server did not return a valid PDF.");
+    }
+    const url = URL.createObjectURL(pdf);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = pdfDownloadName(app.querySelector("#image-output-name"), uniqueImagePdfName());
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    status.textContent = `Converted ${files.length} image${files.length === 1 ? "" : "s"} and downloaded the PDF.`;
+  } catch (error) {
+    console.error("Image to PDF conversion failed.", error);
+    status.dataset.error = "true";
+    status.textContent = error.message || "The selected images could not be converted.";
+    showToast(status.textContent);
+  } finally {
+    fileInput.disabled = false;
+    button.disabled = Boolean(imageConversionValidationError(selectedImageFiles));
+    button.textContent = "Convert images to PDF";
+    app.querySelectorAll("[data-remove-image-file]").forEach((removeButton) => {
+      removeButton.disabled = false;
+    });
+  }
+}
+
+function renderImageFileList(files) {
+  const list = app.querySelector("#image-converter-file-list");
+  if (!list) return;
+  list.replaceChildren(...files.map((file, index) => {
+    const item = document.createElement("li");
+    const name = document.createElement("span");
+    name.textContent = `${index + 1}. ${file.name}`;
+    const controls = document.createElement("div");
+    controls.className = "file-converter-order-controls";
+    controls.setAttribute("role", "group");
+    controls.setAttribute("aria-label", `Actions for page ${index + 1}`);
+    const moveUpButton = document.createElement("button");
+    moveUpButton.type = "button";
+    moveUpButton.dataset.moveImageFile = String(index);
+    moveUpButton.dataset.moveDirection = "-1";
+    moveUpButton.setAttribute("aria-label", `Move page ${index + 1} up`);
+    moveUpButton.textContent = "↑";
+    moveUpButton.disabled = index === 0;
+    const moveDownButton = document.createElement("button");
+    moveDownButton.type = "button";
+    moveDownButton.dataset.moveImageFile = String(index);
+    moveDownButton.dataset.moveDirection = "1";
+    moveDownButton.setAttribute("aria-label", `Move page ${index + 1} down`);
+    moveDownButton.textContent = "↓";
+    moveDownButton.disabled = index === files.length - 1;
+    const removeButton = document.createElement("button");
+    removeButton.type = "button";
+    removeButton.className = "file-converter-remove";
+    removeButton.dataset.removeImageFile = String(index);
+    removeButton.setAttribute("aria-label", `Remove page ${index + 1}: ${file.name}`);
+    removeButton.textContent = "Remove";
+    controls.append(moveUpButton, moveDownButton, removeButton);
+    item.append(name, controls);
+    return item;
+  }));
+  list.hidden = files.length === 0;
 }
 
 async function convertSelectedDocx() {
@@ -1910,7 +2104,10 @@ async function convertSelectedDocx() {
     const url = URL.createObjectURL(pdf);
     const link = document.createElement("a");
     link.href = url;
-    link.download = file.name.replace(/\.docx$/i, ".pdf");
+    link.download = pdfDownloadName(
+      app.querySelector("#docx-output-name"),
+      file.name.replace(/\.docx$/i, "") || "converted-document"
+    );
     document.body.append(link);
     link.click();
     link.remove();
@@ -2295,8 +2492,27 @@ document.addEventListener("click", async (event) => {
     closeMobileNav();
     return;
   }
+  if (target.hasAttribute("data-move-image-file")) {
+    moveSelectedImage(
+      Number(target.dataset.moveImageFile),
+      Number(target.dataset.moveDirection)
+    );
+    return;
+  }
+  if (target.hasAttribute("data-remove-image-file")) {
+    const index = Number(target.dataset.removeImageFile);
+    if (Number.isInteger(index) && index >= 0 && index < selectedImageFiles.length) {
+      selectedImageFiles.splice(index, 1);
+      updateImageSelectionUi();
+    }
+    return;
+  }
   if (target.hasAttribute("data-convert-docx")) {
     await convertSelectedDocx();
+    return;
+  }
+  if (target.hasAttribute("data-convert-images")) {
+    await convertSelectedImages();
     return;
   }
   if (target.dataset.moveDashboardWidget) {
@@ -2741,6 +2957,12 @@ document.querySelector("#assignment-form").addEventListener("submit", async (eve
 });
 
 document.addEventListener("change", async (event) => {
+  if (event.target.matches("#image-files-input")) {
+    selectedImageFiles.push(...Array.from(event.target.files || []));
+    event.target.value = "";
+    updateImageSelectionUi();
+    return;
+  }
   if (event.target.matches("#docx-file-input")) {
     const file = event.target.files?.[0];
     const button = app.querySelector("[data-convert-docx]");

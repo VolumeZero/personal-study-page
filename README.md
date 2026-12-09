@@ -30,7 +30,7 @@ docker compose down
 - Shuffle multiple-choice choices for each practice attempt; paused quizzes keep their choice order when resumed.
 - Import other quizzes as `.quiz` packages, assign them to a class on import, and change that class later.
 - Edit quiz titles, question wording, options, answers, AI footnotes, and review notes in Quiz Lab; questions can be added or removed.
-- Convert DOCX documents to PDF from File converter; conversion runs locally in the app container and temporary files are removed afterward.
+- Convert DOCX documents or combine up to 20 JPG, PNG, GIF, WebP, BMP, or TIFF images into a multi-page PDF from File converter; add images in batches, reorder pages with touch-friendly controls (100 MB total), choose a PDF name, and run conversion locally in the app container.
 - Best quiz results are saved in SQLite and can be reviewed from each quiz card after completing a practice run.
 - Filter quizzes by class, delete individual quizzes, or delete all quizzes assigned to a class.
 - Deleting a class also removes its assignments, calendar events, and assigned quizzes.
