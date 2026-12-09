@@ -34,6 +34,9 @@ docker compose down
 - Filter quizzes by class, delete individual quizzes, or delete all quizzes assigned to a class.
 - Deleting a class also removes its assignments, calendar events, and assigned quizzes.
 - The overview features a stable daily quiz pick from the quiz library.
+- The overview class summary counts open assignments, assignments due today, and assignments due this week.
+- Customize the overview grid in Settings by showing, hiding, reordering, and resizing widgets for a weekly schedule, pinned notes, assignments, classes, and quick actions.
+- Pin Markdown notes from the Notes browser for one-click access from the overview.
 - Export any quiz as an individual `.quiz` package from its quiz card.
 - Save an in-progress quiz and resume it later from Quiz Lab; progress is saved in SQLite.
 - Create quizzes manually, save incomplete quiz drafts, and finish them later from Quiz Lab; drafts are saved in SQLite.
@@ -43,7 +46,8 @@ docker compose down
 - Write and preview Markdown notes in folders, stored as ordinary `.md` files. Export any note as a `.md` file. Paste images into a note, resize them by dragging their corners, and keep the image files stored with the notes.
 - Browse and jump between note headings with the desktop outline panel.
 - Classes, assignments, quizzes, quiz drafts, paused quiz progress, theme selection,
-  and best quiz results are stored in SQLite in the project’s mounted `data/` directory.
+  dashboard layout, pinned notes, and best quiz results are stored in SQLite in
+  the project’s mounted `data/` directory.
 
 The host directory `./data/` is bind-mounted to `/data` in the container. The
 SQLite file is `./data/fieldnotes.sqlite3` on the host and

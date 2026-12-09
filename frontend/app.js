@@ -20,6 +20,21 @@ const THEME_PALETTES = [
   { id: "solarized", name: "Solarized", description: "Golden highlights over blue-green slate." },
   { id: "terminal", name: "Terminal", description: "Bright phosphor green on near-black forest." }
 ];
+const DASHBOARD_WIDGETS = [
+  { id: "featuredQuiz", title: "Featured quiz", description: "A daily pick from your quiz library." },
+  { id: "overviewStats", title: "Study overview", description: "Class and assignment counts." },
+  { id: "weeklySchedule", title: "Weekly calendar", description: "Events and assignment due dates for this week." },
+  { id: "upcomingAssignments", title: "Upcoming assignments", description: "Your next open assignments." },
+  { id: "classes", title: "My classes", description: "A quick view of your courses." },
+  { id: "pinnedNotes", title: "Pinned notes", description: "Shortcuts to notes you use often." },
+  { id: "quickActions", title: "Quick actions", description: "Shortcuts to the main study tools." }
+];
+const DEFAULT_DASHBOARD_LAYOUT = {
+  order: DASHBOARD_WIDGETS.map((widget) => widget.id),
+  hidden: [],
+  wide: ["weeklySchedule"]
+};
+const MAX_PINNED_NOTES = 20;
 const app = document.querySelector("#app");
 const toast = document.querySelector("#toast");
 const titles = { dashboard: "Overview", classes: "My classes", assignments: "Assignments", calendar: "Calendar", quizzes: "Quiz lab", notes: "Notes", settings: "Settings", "quiz-run": "Quiz lab", "quiz-results": "Quiz results" };
@@ -33,6 +48,12 @@ let workspace = {
   bestQuizResults: {},
   quizDrafts: [],
   pausedQuizRuns: {},
+  dashboardLayout: {
+    order: [...DEFAULT_DASHBOARD_LAYOUT.order],
+    hidden: [],
+    wide: [...DEFAULT_DASHBOARD_LAYOUT.wide]
+  },
+  pinnedNotes: [],
   theme: "network",
   mobileNavSide: "right",
   browserStorageMigrated: false
@@ -65,7 +86,27 @@ let noteSearchError = "";
 let noteSearchLoading = false;
 let noteSearchTimer;
 let noteSearchRequestId = 0;
+let dashboardWeekRequestId = 0;
 let toastTimer;
+let dashboardLayoutSaveQueue = Promise.resolve();
+
+function isValidDashboardLayout(layout) {
+  const widgetIds = DASHBOARD_WIDGETS.map((widget) => widget.id);
+  const validIds = (items) => Array.isArray(items)
+    && items.every((id) => typeof id === "string" && widgetIds.includes(id))
+    && new Set(items).size === items.length;
+  return layout
+    && typeof layout === "object"
+    && validIds(layout.order)
+    && layout.order.length === widgetIds.length
+    && widgetIds.every((id) => layout.order.includes(id))
+    && validIds(layout.hidden)
+    && validIds(layout.wide);
+}
+
+function cloneDashboardLayout(layout = DEFAULT_DASHBOARD_LAYOUT) {
+  return { order: [...layout.order], hidden: [...layout.hidden], wide: [...layout.wide] };
+}
 
 function classColor(item, index = 0) {
   return /^#[0-9a-f]{6}$/i.test(item?.color ?? "")
@@ -182,6 +223,14 @@ async function readServerWorkspace() {
   if (!["left", "right"].includes(data.mobileNavSide)) {
     throw new Error("The server returned an invalid mobile navigation position.");
   }
+  data.dashboardLayout ??= cloneDashboardLayout();
+  if (!isValidDashboardLayout(data.dashboardLayout)) {
+    throw new Error("The server returned an invalid dashboard layout.");
+  }
+  data.pinnedNotes ??= [];
+  if (!Array.isArray(data.pinnedNotes) || !data.pinnedNotes.every((path) => typeof path === "string")) {
+    throw new Error("The server returned invalid pinned notes.");
+  }
   data.browserStorageMigrated ??= false;
   if (typeof data.browserStorageMigrated !== "boolean") {
     throw new Error("The server returned an invalid browser storage migration status.");
@@ -236,6 +285,12 @@ async function loadWorkspace() {
   workspace.pausedQuizRuns ??= {};
   workspace.theme ??= "network";
   workspace.mobileNavSide ??= "right";
+  if (!isValidDashboardLayout(workspace.dashboardLayout)) {
+    workspace.dashboardLayout = cloneDashboardLayout();
+  }
+  if (!Array.isArray(workspace.pinnedNotes) || !workspace.pinnedNotes.every((path) => typeof path === "string")) {
+    workspace.pinnedNotes = [];
+  }
   workspace.browserStorageMigrated = savedWorkspace.browserStorageMigrated;
   normalizeClassColors();
 
@@ -411,7 +466,7 @@ function sortedAssignments() {
   });
 }
 
-async function setPage(nextPage) {
+async function setPage(nextPage, openNotePath = "") {
   if (page === "notes" && nextPage !== "notes" && !await saveActiveNote()) return;
   if (page === "notes" && nextPage !== "notes" && noteEditor) {
     noteEditor.destroy();
@@ -419,11 +474,13 @@ async function setPage(nextPage) {
   }
   closeMobileNav();
   page = nextPage;
+  app.classList.toggle("notes-page-wide", page === "notes");
   document.querySelectorAll(".nav-link").forEach((button) => {
     button.classList.toggle("active", button.dataset.view === (page === "quiz-run" || page === "quiz-results" ? "quizzes" : page));
   });
   document.querySelector("#page-label").textContent = titles[page] ?? "Overview";
-  render();
+  if (page === "notes" && openNotePath) await renderNotes(openNotePath);
+  else render();
 }
 
 function render() {
@@ -538,12 +595,13 @@ async function fetchNotesIndex() {
   return data;
 }
 
-async function renderNotes() {
+async function renderNotes(openNotePath = "") {
   app.innerHTML = `<div class="loading-state">Loading your Markdown notes…</div>`;
   try {
     notesIndex = await fetchNotesIndex();
     if (page !== "notes") return;
     renderNotesWorkspace();
+    if (openNotePath) await openNote(openNotePath);
   } catch (error) {
     console.error("Could not load Markdown notes.", error);
     app.innerHTML = `<section class="section-card"><div class="section-heading"><div><h2>Notes are unavailable</h2><p>${escapeHtml(error.message)}</p></div></div><div class="assignment-list"><button class="button button-primary" data-retry-notes>Try again</button></div></section>`;
@@ -683,6 +741,7 @@ function renderNoteList() {
           <strong>${escapeHtml(result.name)}</strong><small>${escapeHtml(result.path)}</small>
           ${result.matches.map((match) => `<span>Line ${match.line}: ${escapeHtml(match.text)}</span>`).join("")}
         </button>
+        ${renderNotePinButton(result.path)}
         <button class="icon-button note-delete-button" type="button" data-delete-note="${escapeHtml(result.path)}" aria-label="Delete note ${escapeHtml(result.name)}" title="Delete note">×</button>
       </div>`).join("")}`;
   }
@@ -710,9 +769,41 @@ function renderNoteList() {
       <button class="note-list-item ${file.path === activeNotePath ? "selected" : ""}" data-open-note="${escapeHtml(file.path)}">
         <span class="note-file-icon" aria-hidden="true">▤</span><span class="note-list-copy"><strong>${escapeHtml(file.name)}</strong><small>${new Date(file.modified * 1000).toLocaleDateString()}</small></span>
       </button>
+      ${renderNotePinButton(file.path)}
       <button class="icon-button note-delete-button" type="button" data-delete-note="${escapeHtml(file.path)}" aria-label="Delete note ${escapeHtml(file.name)}" title="Delete note">×</button>
     </div>`).join("");
   return `${folderRows}${fileRows || (!folderRows ? `<p class="note-list-empty">No notes in this folder yet.</p>` : "")}`;
+}
+
+function renderNotePinButton(path) {
+  const pinned = workspace.pinnedNotes.includes(path);
+  const label = pinned ? "Unpin note" : "Pin note";
+  return `<button class="icon-button note-pin-button ${pinned ? "is-pinned" : ""}" type="button" data-toggle-pinned-note="${escapeHtml(path)}" aria-pressed="${pinned}" aria-label="${label} ${escapeHtml(path)}" title="${label}">${pinned ? "★" : "☆"}</button>`;
+}
+
+async function togglePinnedNote(path) {
+  const isPinned = workspace.pinnedNotes.includes(path);
+  if (!isPinned && workspace.pinnedNotes.length >= MAX_PINNED_NOTES) {
+    showToast(`You can pin up to ${MAX_PINNED_NOTES} notes.`);
+    return;
+  }
+  workspace.pinnedNotes = isPinned
+    ? workspace.pinnedNotes.filter((item) => item !== path)
+    : [...workspace.pinnedNotes, path];
+  if (!await persistWorkspace()) return;
+  if (page === "dashboard") renderDashboard();
+  else {
+    app.querySelectorAll("[data-toggle-pinned-note]").forEach((button) => {
+      if (button.dataset.togglePinnedNote !== path) return;
+      const pinned = workspace.pinnedNotes.includes(path);
+      const label = pinned ? "Unpin note" : "Pin note";
+      button.classList.toggle("is-pinned", pinned);
+      button.setAttribute("aria-pressed", String(pinned));
+      button.setAttribute("aria-label", `${label} ${path}`);
+      button.title = label;
+      button.textContent = pinned ? "★" : "☆";
+    });
+  }
 }
 
 async function performNoteSearch() {
@@ -818,8 +909,13 @@ async function deleteNoteFile(path) {
       activeNoteContent = "";
       noteIsDirty = false;
     }
+    const pinnedNotes = workspace.pinnedNotes.filter((item) => item !== path);
     resetNoteSearch();
     notesIndex = await fetchNotesIndex();
+    if (pinnedNotes.length !== workspace.pinnedNotes.length) {
+      workspace.pinnedNotes = pinnedNotes;
+      if (!await persistWorkspace()) return;
+    }
     renderNotesWorkspace();
     showToast("Note deleted.");
   } catch (error) {
@@ -849,8 +945,13 @@ async function deleteNoteFolder(path) {
     if (currentNoteFolder === path || currentNoteFolder.startsWith(folderPrefix)) {
       currentNoteFolder = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
     }
+    const pinnedNotes = workspace.pinnedNotes.filter((item) => item !== path && !item.startsWith(folderPrefix));
     resetNoteSearch();
     notesIndex = await fetchNotesIndex();
+    if (pinnedNotes.length !== workspace.pinnedNotes.length) {
+      workspace.pinnedNotes = pinnedNotes;
+      if (!await persistWorkspace()) return;
+    }
     renderNotesWorkspace();
     showToast("Folder and its contents deleted.");
   } catch (error) {
@@ -989,8 +1090,115 @@ function getDailyFeaturedQuiz() {
   return quizLibrary[(hash >>> 0) % quizLibrary.length];
 }
 
+function dashboardWeekDates() {
+  const monday = new Date();
+  monday.setHours(0, 0, 0, 0);
+  monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7));
+  return Array.from({ length: 7 }, (_, index) => {
+    const date = new Date(monday);
+    date.setDate(monday.getDate() + index);
+    return date;
+  });
+}
+
+function renderDashboardWeek(events) {
+  const dates = dashboardWeekDates();
+  const today = dateKey(new Date());
+  const daysMarkup = dates.map((date) => {
+    const key = dateKey(date);
+    const dayEvents = events.filter((item) => item.date === key);
+    const dueAssignments = workspace.assignments.filter((item) => item.dueDate === key);
+    const entries = [
+      ...dayEvents.map((item) => ({
+        type: "event",
+        time: item.startTime,
+        title: item.title,
+        color: calendarClassColor(item.classId, item.classColor),
+        item
+      })),
+      ...dueAssignments.map((item) => ({
+        type: "assignment",
+        time: "",
+        title: item.title,
+        color: calendarClassColor(item.classId),
+        item
+      }))
+    ].slice(0, 3);
+    const rows = entries.map((entry) => entry.type === "event"
+      ? `<div class="dashboard-week-item dashboard-week-event" style="--course-color:${entry.color}" title="${escapeHtml(`${entry.item.className} · ${entry.item.startTime}–${entry.item.endTime}`)}"><span>${escapeHtml(entry.time)}</span><strong>${escapeHtml(entry.title)}</strong></div>`
+      : `<button class="dashboard-week-item dashboard-week-assignment ${entry.item.done ? "is-done" : ""}" type="button" data-toggle-assignment="${escapeHtml(entry.id)}" style="--course-color:${entry.color}" title="${escapeHtml(className(entry.item.classId))} · assignment due"><span>${entry.item.done ? "Done" : "Due"}</span><strong>${escapeHtml(entry.title)}</strong></button>`
+    ).join("");
+    const remaining = dayEvents.length + dueAssignments.length - entries.length;
+    return `<div class="dashboard-week-day ${key === today ? "is-today" : ""}">
+      <div class="dashboard-week-day-heading"><strong>${date.toLocaleDateString(undefined, { weekday: "short" })}</strong><span>${date.getDate()}</span></div>
+      <div class="dashboard-week-items">${rows || `<span class="dashboard-week-empty">—</span>`}${remaining > 0 ? `<small class="dashboard-week-more">+${remaining} more</small>` : ""}</div>
+    </div>`;
+  }).join("");
+  return `<div class="dashboard-week-grid">${daysMarkup}</div>`;
+}
+
+async function loadDashboardWeek() {
+  const requestId = ++dashboardWeekRequestId;
+  const dates = dashboardWeekDates();
+  const start = dateKey(dates[0]);
+  const end = dateKey(dates[dates.length - 1]);
+  try {
+    const response = await fetch(`/api/calendar/events?start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}`);
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || `Weekly schedule request failed with status ${response.status}.`);
+    if (!data || !Array.isArray(data.events)) throw new Error("The server returned an invalid weekly schedule.");
+    if (requestId !== dashboardWeekRequestId || page !== "dashboard") return;
+    const container = app.querySelector("[data-dashboard-week-content]");
+    if (container) container.innerHTML = renderDashboardWeek(data.events);
+  } catch (error) {
+    if (requestId !== dashboardWeekRequestId || page !== "dashboard") return;
+    console.error("Could not load the dashboard weekly schedule.", error);
+    const container = app.querySelector("[data-dashboard-week-content]");
+    if (container) container.innerHTML = `<p class="dashboard-week-error">Weekly schedule unavailable. <button class="text-button" type="button" data-retry-dashboard-week>Retry</button></p>`;
+  }
+}
+
+function renderDashboardWidget(id, context) {
+  const widget = `dashboard-widget${workspace.dashboardLayout.wide.includes(id) ? " is-wide" : ""}`;
+  if (id === "featuredQuiz") {
+    return `<section class="hero-card ${widget}" data-dashboard-widget="${id}"><div class="hero-copy"><div class="eyebrow">QUIZ LAB</div><h2>Make connections.<br>Know your stuff.</h2><p>A little practice today goes a long way in the field.</p>${context.featuredAction}</div><div class="hero-art" aria-hidden="true"><i class="hero-link link-a"></i><i class="hero-link link-b"></i><i class="hero-link link-c"></i><i class="hero-link link-d"></i><i class="hero-node node-a"></i><i class="hero-node node-b"></i><i class="hero-node node-c"></i><i class="hero-node node-d"></i><span class="hero-core">RJ</span></div></section>`;
+  }
+  if (id === "overviewStats") {
+    return `<section class="stats-card ${widget}" data-dashboard-widget="${id}"><div class="stats-top"><span class="stats-label">Your class load</span><span class="stats-mark">⌁</span></div><div class="stats-number">${workspace.classes.length.toString().padStart(2, "0")}</div><div class="stats-detail">${workspace.classes.length === 1 ? "class in your workspace" : "classes in your workspace"}</div><div class="stats-rule"></div><div class="stats-metrics"><div class="stats-secondary"><span>Open assignments</span><strong>${context.pending.toString().padStart(2, "0")}</strong></div><div class="stats-secondary"><span>Due today</span><strong>${context.dueToday.toString().padStart(2, "0")}</strong></div><div class="stats-secondary"><span>Due this week</span><strong>${context.dueThisWeek.toString().padStart(2, "0")}</strong></div></div></section>`;
+  }
+  if (id === "weeklySchedule") {
+    const dates = dashboardWeekDates();
+    const range = `${dates[0].toLocaleDateString(undefined, { month: "short", day: "numeric" })} – ${dates[6].toLocaleDateString(undefined, { month: "short", day: "numeric" })}`;
+    return `<section class="section-card dashboard-week-widget ${widget}" data-dashboard-widget="${id}"><div class="section-heading"><div><h2>This week</h2><p>${range}</p></div><button class="text-button" type="button" data-view="calendar">Open calendar →</button></div><div class="dashboard-week-content" data-dashboard-week-content><div class="dashboard-week-loading">Loading your week…</div></div></section>`;
+  }
+  if (id === "upcomingAssignments") {
+    return `<section class="section-card ${widget}" data-dashboard-widget="${id}"><div class="section-heading"><div><h2>On your radar</h2><p>Your next things to tackle.</p></div><button class="text-button" type="button" data-view="assignments">All assignments →</button></div><div class="assignment-list">${context.assignmentRows || `<div class="empty-state">Nothing due yet. Add an assignment to keep track of what’s next.</div>`}</div></section>`;
+  }
+  if (id === "classes") {
+    return `<section class="section-card ${widget}" data-dashboard-widget="${id}"><div class="section-heading"><div><h2>Your classes</h2><p>A home for every course.</p></div><button class="text-button" type="button" data-view="classes">View all →</button></div><div class="class-list">${context.classRows || `<div class="empty-state">Add your first class to get organized.</div>`}</div></section>`;
+  }
+  if (id === "pinnedNotes") {
+    const rows = workspace.pinnedNotes.slice(0, 5).map((path) => {
+      const filename = path.split("/").pop()?.replace(/\.md$/i, "") || path;
+      const folder = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "All notes";
+      return `<div class="pinned-note-row"><button class="pinned-note-open" type="button" data-open-dashboard-note="${escapeHtml(path)}"><span class="note-file-icon" aria-hidden="true">▤</span><span class="pinned-note-copy"><strong>${escapeHtml(filename)}</strong><small>${escapeHtml(folder)}</small></span><span aria-hidden="true">↗</span></button><button class="icon-button note-pin-button is-pinned" type="button" data-toggle-pinned-note="${escapeHtml(path)}" aria-pressed="true" aria-label="Unpin note ${escapeHtml(filename)}" title="Unpin note">★</button></div>`;
+    }).join("");
+    return `<section class="section-card ${widget}" data-dashboard-widget="${id}"><div class="section-heading"><div><h2>Pinned notes</h2><p>${workspace.pinnedNotes.length ? "Your most-used references." : "Keep important notes close."}</p></div><button class="text-button" type="button" data-view="notes">Browse notes →</button></div><div class="pinned-notes-list">${rows || `<div class="empty-state">Pin a note with the ☆ button in the Notes browser.</div>`}</div></section>`;
+  }
+  if (id === "quickActions") {
+    return `<section class="section-card ${widget}" data-dashboard-widget="${id}"><div class="section-heading"><div><h2>Quick actions</h2><p>Jump back into your study tools.</p></div></div><div class="dashboard-quick-actions"><button type="button" data-view="quizzes"><span>⌁</span><strong>Quiz lab</strong><small>Practice or build a quiz</small></button><button type="button" data-view="notes"><span>▤</span><strong>Notes</strong><small>Review your study notes</small></button><button type="button" data-view="calendar"><span>▦</span><strong>Calendar</strong><small>See your schedule</small></button><button type="button" data-view="assignments"><span>◷</span><strong>Assignments</strong><small>Track what’s due</small></button></div></section>`;
+  }
+  return "";
+}
+
 function renderDashboard() {
-  const pending = workspace.assignments.filter((item) => !item.done).length;
+  const openAssignments = workspace.assignments.filter((item) => !item.done);
+  const week = dashboardWeekDates();
+  const today = dateKey(new Date());
+  const weekStart = dateKey(week[0]);
+  const weekEnd = dateKey(week[6]);
+  const dueToday = openAssignments.filter((item) => item.dueDate === today).length;
+  const dueThisWeek = openAssignments.filter((item) => item.dueDate && item.dueDate >= weekStart && item.dueDate <= weekEnd).length;
   const featuredQuiz = getDailyFeaturedQuiz();
   const featuredAction = featuredQuiz
     ? `<button class="button button-primary button-small" data-start-quiz="${escapeHtml(featuredQuiz.id)}">Practice today's quiz <span>↗</span></button>`
@@ -1002,18 +1210,55 @@ function renderDashboard() {
     const dateClass = item.dueDate && new Date(`${item.dueDate}T00:00:00`) - new Date(new Date().toDateString()) <= 2 * 86400000 ? "soon" : "";
     return `<div class="assignment-row"><button class="check-button ${item.done ? "done" : ""}" data-toggle-assignment="${escapeHtml(item.id)}" aria-label="${item.done ? "Mark incomplete" : "Mark complete"}">${item.done ? "✓" : ""}</button><div class="assignment-info"><div class="assignment-title ${item.done ? "done-text" : ""}">${escapeHtml(item.title)}</div><div class="assignment-meta">${escapeHtml(className(item.classId))}</div></div><span class="due-pill ${dateClass}">${escapeHtml(formatDueDate(item.dueDate))}</span></div>`;
   }).join("");
+  const context = { pending: openAssignments.length, dueToday, dueThisWeek, featuredAction, classRows, assignmentRows };
+  const visibleWidgets = workspace.dashboardLayout.order.filter((id) => !workspace.dashboardLayout.hidden.includes(id));
+  const widgetMarkup = visibleWidgets.map((id) => renderDashboardWidget(id, context)).join("");
 
   app.innerHTML = `
-    <div class="eyebrow">MONDAY, YOUR WAY</div>
-    <div class="page-heading"><div><h1>Your study space.</h1><p>Keep classes tidy, track what’s due, and make time to practice.</p></div><button class="button button-primary" data-view="quizzes">Go to quiz lab <span>↗</span></button></div>
-    <div class="welcome-grid">
-      <section class="hero-card"><div class="hero-copy"><div class="eyebrow">QUIZ LAB</div><h2>Make connections.<br>Know your stuff.</h2><p>A little practice today goes a long way in the field.</p>${featuredAction}</div><div class="hero-art" aria-hidden="true"><i class="hero-link link-a"></i><i class="hero-link link-b"></i><i class="hero-link link-c"></i><i class="hero-link link-d"></i><i class="hero-node node-a"></i><i class="hero-node node-b"></i><i class="hero-node node-c"></i><i class="hero-node node-d"></i><span class="hero-core">RJ</span></div></section>
-      <section class="stats-card"><div class="stats-top"><span class="stats-label">Your class load</span><span class="stats-mark">⌁</span></div><div class="stats-number">${workspace.classes.length.toString().padStart(2, "0")}</div><div class="stats-detail">${workspace.classes.length === 1 ? "class in your workspace" : "classes in your workspace"}</div><div class="stats-rule"></div><div class="stats-secondary"><span>Open assignments</span><strong>${pending.toString().padStart(2, "0")}</strong></div></section>
-    </div>
-    <div class="dashboard-lower">
-      <section class="section-card"><div class="section-heading"><div><h2>On your radar</h2><p>Your next things to tackle.</p></div><button class="text-button" data-view="assignments">All assignments →</button></div><div class="assignment-list">${assignmentRows || `<div class="empty-state">Nothing due yet. Add an assignment to keep track of what’s next.</div>`}</div></section>
-      <section class="section-card"><div class="section-heading"><div><h2>Your classes</h2><p>A home for every course.</p></div><button class="text-button" data-view="classes">View all →</button></div><div class="class-list">${classRows || `<div class="empty-state">Add your first class to get organized.</div>`}</div></section>
+    <div class="eyebrow">YOUR STUDY DASHBOARD</div>
+    <div class="page-heading dashboard-page-heading"><div><h1>Your study space.</h1><p>Keep classes tidy, track what’s due, and make time to practice.</p></div></div>
+    <div class="dashboard-grid">${widgetMarkup || `<section class="section-card dashboard-empty"><h2>Your dashboard is clear.</h2><p>Choose widgets in Settings to bring your study tools back here.</p><button class="button button-primary button-small" type="button" data-view="settings">Open settings <span>↗</span></button></section>`}</div>`;
+  if (visibleWidgets.includes("weeklySchedule")) void loadDashboardWeek();
+}
+
+function renderDashboardWidgetControls() {
+  const controls = document.querySelector("#dashboard-widget-controls");
+  if (!controls) return;
+  const layout = workspace.dashboardLayout;
+  controls.innerHTML = layout.order.map((id, index) => {
+    const widget = DASHBOARD_WIDGETS.find((item) => item.id === id);
+    if (!widget) return "";
+    return `<div class="dashboard-widget-control">
+      <div class="dashboard-widget-control-copy"><strong>${escapeHtml(widget.title)}</strong><small>${escapeHtml(widget.description)}</small></div>
+      <label class="dashboard-widget-option"><input type="checkbox" data-dashboard-widget-id="${id}" data-dashboard-widget-setting="visible" ${layout.hidden.includes(id) ? "" : "checked"}> Show</label>
+      <label class="dashboard-widget-option"><input type="checkbox" data-dashboard-widget-id="${id}" data-dashboard-widget-setting="wide" ${layout.wide.includes(id) ? "checked" : ""}> Full width</label>
+      <div class="dashboard-widget-move">
+        <button class="icon-button" type="button" data-move-dashboard-widget="${id}" data-move-direction="up" aria-label="Move ${escapeHtml(widget.title)} up" ${index === 0 ? "disabled" : ""}>↑</button>
+        <button class="icon-button" type="button" data-move-dashboard-widget="${id}" data-move-direction="down" aria-label="Move ${escapeHtml(widget.title)} down" ${index === layout.order.length - 1 ? "disabled" : ""}>↓</button>
+      </div>
     </div>`;
+  }).join("");
+}
+
+function saveDashboardLayout(refreshControls = false) {
+  const save = async () => {
+    const saved = await persistWorkspace();
+    if (saved && page === "dashboard") renderDashboard();
+    if (refreshControls || !saved) renderDashboardWidgetControls();
+    return saved;
+  };
+  dashboardLayoutSaveQueue = dashboardLayoutSaveQueue.then(save, save);
+  return dashboardLayoutSaveQueue;
+}
+
+async function moveDashboardWidget(widgetId, direction) {
+  const order = [...workspace.dashboardLayout.order];
+  const index = order.indexOf(widgetId);
+  const destination = index + (direction === "up" ? -1 : 1);
+  if (index < 0 || destination < 0 || destination >= order.length) return;
+  [order[index], order[destination]] = [order[destination], order[index]];
+  workspace.dashboardLayout = { ...workspace.dashboardLayout, order };
+  await saveDashboardLayout(true);
 }
 
 function renderClasses() {
@@ -1590,7 +1835,7 @@ function renderSettings() {
       <span class="theme-choice-copy"><strong>${theme.name}</strong><small>${theme.description}</small></span>
       <span class="theme-choice-selected">${activeTheme === theme.id ? "Selected" : ""}</span>
     </button>`).join("");
-  app.innerHTML = `${pageHeading("MAKE IT YOURS", "Settings.", "Choose the colors that feel right for your study space.")}
+  app.innerHTML = `${pageHeading("MAKE IT YOURS", "Settings.", "Personalize how Fieldnotes looks and what appears on your Overview.")}
     <section class="section-card mobile-nav-settings-card">
       <div class="section-heading"><div><h2>Mobile navigation</h2><p>Choose which side the navigation drawer opens from on smaller screens.</p></div></div>
       <div class="mobile-nav-side-options" role="group" aria-label="Mobile navigation side">
@@ -1601,7 +1846,13 @@ function renderSettings() {
     <section class="section-card theme-settings-card">
       <div class="theme-settings-heading"><div><h2>Theme colors</h2><p>Your choice is saved to your study workspace and applies across devices.</p></div></div>
       <div class="theme-options" role="group" aria-label="Color palettes">${themeOptions}</div>
+    </section>
+    <section class="section-card dashboard-settings-card">
+      <div class="section-heading"><div><h2>Overview widgets</h2><p>Choose which widgets to show, set their width, and arrange their order. Changes save automatically.</p></div></div>
+      <div id="dashboard-widget-controls" class="dashboard-widget-controls"></div>
+      <div class="dashboard-settings-actions"><button class="button button-quiet" type="button" data-reset-dashboard-layout>Reset layout</button></div>
     </section>`;
+  renderDashboardWidgetControls();
 }
 
 function renderQuizQuestion() {
@@ -1971,6 +2222,19 @@ document.addEventListener("click", async (event) => {
     closeMobileNav();
     return;
   }
+  if (target.dataset.moveDashboardWidget) {
+    await moveDashboardWidget(target.dataset.moveDashboardWidget, target.dataset.moveDirection);
+    return;
+  }
+  if (target.hasAttribute("data-reset-dashboard-layout")) {
+    workspace.dashboardLayout = cloneDashboardLayout();
+    if (await saveDashboardLayout(true)) showToast("Dashboard layout reset.");
+    return;
+  }
+  if (target.hasAttribute("data-retry-dashboard-week")) {
+    await loadDashboardWeek();
+    return;
+  }
   if (target.hasAttribute("data-retry")) {
     await initialize();
     return;
@@ -2025,6 +2289,14 @@ document.addEventListener("click", async (event) => {
   }
   if (target.dataset.deleteNoteFolder) {
     await deleteNoteFolder(target.dataset.deleteNoteFolder);
+    return;
+  }
+  if (target.dataset.togglePinnedNote !== undefined) {
+    await togglePinnedNote(target.dataset.togglePinnedNote);
+    return;
+  }
+  if (target.dataset.openDashboardNote) {
+    await setPage("notes", target.dataset.openDashboardNote);
     return;
   }
   if (target.hasAttribute("data-toggle-note-browser")) {
@@ -2392,6 +2664,24 @@ document.querySelector("#assignment-form").addEventListener("submit", async (eve
 });
 
 document.addEventListener("change", async (event) => {
+  const dashboardControl = event.target.closest("[data-dashboard-widget-setting]");
+  if (dashboardControl) {
+    const widgetId = dashboardControl.dataset.dashboardWidgetId;
+    const setting = dashboardControl.dataset.dashboardWidgetSetting;
+    if (!DASHBOARD_WIDGETS.some((widget) => widget.id === widgetId) || !["visible", "wide"].includes(setting)) {
+      console.error("An invalid dashboard widget setting was changed.");
+      return;
+    }
+    const layout = cloneDashboardLayout(workspace.dashboardLayout);
+    const key = setting === "visible" ? "hidden" : "wide";
+    const shouldContain = setting === "visible" ? !dashboardControl.checked : dashboardControl.checked;
+    layout[key] = shouldContain
+      ? [...new Set([...layout[key], widgetId])]
+      : layout[key].filter((id) => id !== widgetId);
+    workspace.dashboardLayout = layout;
+    await saveDashboardLayout();
+    return;
+  }
   if (event.target.matches("[data-question-image-file]")) {
     const file = event.target.files?.[0];
     const card = event.target.closest("[data-quiz-question]");

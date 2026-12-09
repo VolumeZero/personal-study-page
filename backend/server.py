@@ -61,6 +61,28 @@ THEME_IDS = {
     "network", "ocean", "forest", "violet", "amber", "arctic", "cobalt", "crimson",
     "cyberpunk", "ember", "lavender", "monochrome", "rose", "solarized", "terminal",
 }
+DASHBOARD_WIDGET_IDS = {
+    "featuredQuiz",
+    "overviewStats",
+    "weeklySchedule",
+    "upcomingAssignments",
+    "classes",
+    "pinnedNotes",
+    "quickActions",
+}
+DEFAULT_DASHBOARD_LAYOUT = {
+    "order": [
+        "featuredQuiz",
+        "overviewStats",
+        "weeklySchedule",
+        "upcomingAssignments",
+        "classes",
+        "pinnedNotes",
+        "quickActions",
+    ],
+    "hidden": [],
+    "wide": ["weeklySchedule"],
+}
 DISCORD_EVENTS = {
     "due_reminder",
     "assignment_created",
@@ -616,6 +638,13 @@ def initialize_database():
             connection.execute(
                 "INSERT OR IGNORE INTO app_metadata (name, value) VALUES ('mobile_nav_side', 'right')"
             )
+            connection.execute(
+                "INSERT OR IGNORE INTO app_metadata (name, value) VALUES (?, ?)",
+                ("dashboard_layout", json.dumps(DEFAULT_DASHBOARD_LAYOUT)),
+            )
+            connection.execute(
+                "INSERT OR IGNORE INTO app_metadata (name, value) VALUES ('pinned_notes', '[]')"
+            )
 
 
 def read_workspace():
@@ -668,7 +697,7 @@ def read_workspace():
         metadata = {
             row["name"]: row["value"]
             for row in connection.execute(
-                "SELECT name, value FROM app_metadata WHERE name IN ('theme', 'browser_storage_migrated', 'mobile_nav_side')"
+                "SELECT name, value FROM app_metadata WHERE name IN ('theme', 'browser_storage_migrated', 'mobile_nav_side', 'dashboard_layout', 'pinned_notes')"
             )
         }
     return {
@@ -681,6 +710,10 @@ def read_workspace():
         "pausedQuizRuns": paused_quiz_runs,
         "theme": metadata.get("theme", "network"),
         "mobileNavSide": metadata.get("mobile_nav_side", "right"),
+        "dashboardLayout": json.loads(
+            metadata.get("dashboard_layout", json.dumps(DEFAULT_DASHBOARD_LAYOUT))
+        ),
+        "pinnedNotes": json.loads(metadata.get("pinned_notes", "[]")),
         "browserStorageMigrated": metadata.get("browser_storage_migrated") == "1",
     }
 
@@ -712,6 +745,8 @@ def validate_workspace(data):
     theme = data.get("theme", "network")
     mobile_nav_side = data.get("mobileNavSide", "right")
     browser_storage_migrated = data.get("browserStorageMigrated", False)
+    dashboard_layout = data.get("dashboardLayout", DEFAULT_DASHBOARD_LAYOUT)
+    pinned_notes = data.get("pinnedNotes", [])
     if not isinstance(quiz_drafts, list):
         raise ValueError("quizDrafts must be an array.")
     if not isinstance(paused_quiz_runs, dict):
@@ -722,6 +757,40 @@ def validate_workspace(data):
         raise ValueError("Mobile navigation position must be left or right.")
     if type(browser_storage_migrated) is not bool:
         raise ValueError("browserStorageMigrated must be true or false.")
+    if not isinstance(dashboard_layout, dict):
+        raise ValueError("dashboardLayout must be an object.")
+    dashboard_order = dashboard_layout.get("order")
+    dashboard_hidden = dashboard_layout.get("hidden")
+    dashboard_wide = dashboard_layout.get("wide")
+    if (
+        not isinstance(dashboard_order, list)
+        or any(not isinstance(widget_id, str) or widget_id not in DASHBOARD_WIDGET_IDS for widget_id in dashboard_order)
+        or len(dashboard_order) != len(DASHBOARD_WIDGET_IDS)
+        or set(dashboard_order) != DASHBOARD_WIDGET_IDS
+    ):
+        raise ValueError("Dashboard widget order must contain each available widget exactly once.")
+    for field, values in (("hidden", dashboard_hidden), ("wide", dashboard_wide)):
+        if (
+            not isinstance(values, list)
+            or any(not isinstance(widget_id, str) or widget_id not in DASHBOARD_WIDGET_IDS for widget_id in values)
+            or len(values) != len(set(values))
+        ):
+            raise ValueError(f"Dashboard widget {field} settings are invalid.")
+    if not isinstance(pinned_notes, list) or len(pinned_notes) > 20:
+        raise ValueError("Pinned notes must be an array of at most 20 paths.")
+    pinned_note_paths = set()
+    for path in pinned_notes:
+        if not isinstance(path, str) or len(path) > 500:
+            raise ValueError("Pinned note paths must be strings of at most 500 characters.")
+        if path in pinned_note_paths:
+            raise ValueError("Pinned note paths must be unique.")
+        try:
+            note_path = notes_path(path)
+        except ValueError as error:
+            raise ValueError("Pinned notes must use valid paths inside the notes folder.") from error
+        if note_path.suffix.lower() != ".md":
+            raise ValueError("Only Markdown note files can be pinned.")
+        pinned_note_paths.add(path)
     class_ids = set()
     class_names = set()
     class_folder_names = set()
@@ -2150,6 +2219,17 @@ class FieldnotesHandler(SimpleHTTPRequestHandler):
                             "1" if data.get("browserStorageMigrated", False) else "0",
                         ),
                         ("mobile_nav_side", data.get("mobileNavSide", "right")),
+                        (
+                            "dashboard_layout",
+                            json.dumps(
+                                data.get("dashboardLayout", DEFAULT_DASHBOARD_LAYOUT),
+                                ensure_ascii=False,
+                            ),
+                        ),
+                        (
+                            "pinned_notes",
+                            json.dumps(data.get("pinnedNotes", []), ensure_ascii=False),
+                        ),
                     ],
                 )
             if removed_quiz_ids:
