@@ -17,6 +17,13 @@ Open [http://localhost:8080](http://localhost:8080). Stop it with:
 docker compose down
 ```
 
+Fieldnotes can be installed from a supported browser and caches its app shell for
+offline startup. Workspace data and all API actions still require a connection;
+private data is not cached by the service worker. For devices other than the
+Docker host, use HTTPS (for example, through a reverse proxy) to enable PWA
+installation and service workers. On iOS, use Safari’s Share menu and choose
+“Add to Home Screen.”
+
 ## What’s included
 
 - Add, edit, and organize classes.

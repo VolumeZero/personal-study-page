@@ -3047,9 +3047,21 @@ async function initialize() {
     await loadQuizLibrary();
   } catch (error) {
     console.error("Could not initialize the study workspace.", error);
-    app.innerHTML = `<section class="section-card"><div class="section-heading"><div><h2>Can’t reach your study workspace</h2><p>${escapeHtml(error.message)}</p></div></div><div class="assignment-list"><button class="button button-primary" data-retry>Try again</button></div></section>`;
-    showToast("Check that the Docker Compose app is running, then try again.");
+    const connectionUnavailable = !navigator.onLine
+      || Boolean(navigator.serviceWorker?.controller && error instanceof TypeError);
+    const heading = connectionUnavailable ? "Connection unavailable" : "Can’t reach your study workspace";
+    const message = connectionUnavailable
+      ? "The app shell is available offline, but your classes, notes, and assignments need a connection."
+      : escapeHtml(error.message);
+    app.innerHTML = `<section class="section-card"><div class="section-heading"><div><h2>${heading}</h2><p>${message}</p></div></div><div class="assignment-list"><button class="button button-primary" data-retry>Try again</button></div></section>`;
+    showToast(connectionUnavailable ? "Reconnect to load your workspace." : "Check that the Docker Compose app is running, then try again.");
   }
+}
+
+if ("serviceWorker" in navigator) {
+  navigator.serviceWorker.register("/service-worker.js").catch((error) => {
+    console.error("Could not register the Fieldnotes service worker.", error);
+  });
 }
 
 syncMobileNavAccessibility();
