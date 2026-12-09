@@ -80,6 +80,16 @@ function normalizeClassColors() {
   }));
 }
 
+function classNotesFolderName(name) {
+  return name.replace(/[\\/\x00-\x1f]+/g, " - ").replace(/\s+/g, " ").trim();
+}
+
+function classForNotesFolder(folder) {
+  if (folder.includes("/")) return null;
+  const folderName = classNotesFolderName(folder).toLowerCase();
+  return workspace.classes.find((item) => classNotesFolderName(item.name).toLowerCase() === folderName) ?? null;
+}
+
 document.documentElement.dataset.theme = activeTheme;
 
 async function readServerWorkspace() {
@@ -500,7 +510,9 @@ function renderNotesWorkspace() {
   const noteTitle = activeNotePath.split("/").pop()?.replace(/\.md$/i, "") ?? "";
   app.innerHTML = `
     <div class="notes-layout ${noteBrowserVisible ? "" : "browser-hidden"}">
+      <button class="notes-browser-backdrop" type="button" data-toggle-note-browser aria-controls="notes-browser" aria-label="Close file browser"></button>
       <aside id="notes-browser" class="notes-browser section-card">
+        <span class="notes-browser-grabber" aria-hidden="true"></span>
         <div class="notes-browser-heading">
           <strong>File browser</strong>
           <div class="notes-browser-actions">
@@ -624,8 +636,11 @@ function renderNoteList() {
   });
   const folderRows = childFolders.map((folder) => {
     const name = folder.slice(folder.lastIndexOf("/") + 1);
+    const classFolder = classForNotesFolder(folder);
+    const classFolderClass = classFolder ? " class-note-folder" : "";
+    const classFolderStyle = classFolder ? ` style="--course-color:${classColor(classFolder)}"` : "";
     return `<div class="note-browser-item">
-      <button class="note-list-item note-folder-item" data-open-note-folder="${escapeHtml(folder)}"><span aria-hidden="true">▰</span>${escapeHtml(name)}<span class="note-item-arrow">›</span></button>
+      <button class="note-list-item note-folder-item${classFolderClass}"${classFolderStyle} data-open-note-folder="${escapeHtml(folder)}"><span aria-hidden="true">▰</span>${escapeHtml(name)}<span class="note-item-arrow">›</span></button>
       <button class="icon-button note-delete-button" type="button" data-delete-note-folder="${escapeHtml(folder)}" aria-label="Delete folder ${escapeHtml(name)}" title="Delete folder">×</button>
     </div>`;
   }).join("");
@@ -793,6 +808,7 @@ async function openNote(path) {
     activeNoteContent = data.content;
     noteIsDirty = false;
     currentNoteFolder = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
+    if (window.matchMedia("(max-width: 700px)").matches) noteBrowserVisible = false;
     resetNoteSearch();
     renderNotesWorkspace();
   } catch (error) {
