@@ -1892,6 +1892,14 @@ function downloadQuiz(quizId) {
 }
 
 document.addEventListener("click", async (event) => {
+  if (event.target instanceof HTMLDialogElement && event.target.open) {
+    const bounds = event.target.getBoundingClientRect();
+    const clickedOutside = event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom;
+    if (clickedOutside) {
+      event.target.close();
+      return;
+    }
+  }
   const target = event.target.closest("button, a, [data-close-dialog]");
   if (!target) return;
   if (target.id === "mobile-nav-toggle") {
