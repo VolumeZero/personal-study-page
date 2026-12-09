@@ -34,6 +34,7 @@ let workspace = {
   quizDrafts: [],
   pausedQuizRuns: {},
   theme: "network",
+  mobileNavSide: "right",
   browserStorageMigrated: false
 };
 let calendarDate = new Date();
@@ -106,6 +107,10 @@ async function readServerWorkspace() {
   if (!THEME_PALETTES.some((theme) => theme.id === data.theme)) {
     throw new Error("The server returned an unavailable theme.");
   }
+  data.mobileNavSide ??= "right";
+  if (!["left", "right"].includes(data.mobileNavSide)) {
+    throw new Error("The server returned an invalid mobile navigation position.");
+  }
   data.browserStorageMigrated ??= false;
   if (typeof data.browserStorageMigrated !== "boolean") {
     throw new Error("The server returned an invalid browser storage migration status.");
@@ -124,6 +129,7 @@ function readLegacyWorkspace() {
       data.quizDrafts ??= [];
       data.pausedQuizRuns ??= {};
       data.theme ??= "network";
+      data.mobileNavSide ??= "right";
       return data;
     }
     throw new Error("Saved browser workspace has an unexpected format.");
@@ -158,11 +164,13 @@ async function loadWorkspace() {
   workspace.quizDrafts ??= [];
   workspace.pausedQuizRuns ??= {};
   workspace.theme ??= "network";
+  workspace.mobileNavSide ??= "right";
   workspace.browserStorageMigrated = savedWorkspace.browserStorageMigrated;
   normalizeClassColors();
 
   if (!savedWorkspace.browserStorageMigrated) migrateBrowserStorage();
   applyTheme(workspace.theme);
+  applyMobileNavSide(workspace.mobileNavSide);
   if (serverIsEmpty || !savedWorkspace.browserStorageMigrated) {
     workspace.browserStorageMigrated = true;
     if (!await saveWorkspace()) throw new Error("The initial workspace data could not be saved to the server.");
@@ -338,6 +346,7 @@ async function setPage(nextPage) {
     noteEditor.destroy();
     noteEditor = null;
   }
+  closeMobileNav();
   page = nextPage;
   document.querySelectorAll(".nav-link").forEach((button) => {
     button.classList.toggle("active", button.dataset.view === (page === "quiz-run" || page === "quiz-results" ? "quizzes" : page));
@@ -1456,6 +1465,43 @@ function applyTheme(themeId) {
   return true;
 }
 
+function applyMobileNavSide(side) {
+  if (!["left", "right"].includes(side)) throw new Error("That mobile navigation position is not available.");
+  workspace.mobileNavSide = side;
+  document.documentElement.dataset.mobileNavSide = side;
+}
+
+function setMobileNavOpen(isOpen) {
+  document.documentElement.classList.toggle("mobile-nav-open", isOpen);
+  const toggle = document.querySelector("#mobile-nav-toggle");
+  toggle.setAttribute("aria-expanded", String(isOpen));
+  toggle.setAttribute("aria-label", isOpen ? "Close navigation" : "Open navigation");
+  toggle.textContent = isOpen ? "×" : "☰";
+  syncMobileNavAccessibility();
+  if (window.matchMedia("(max-width: 700px)").matches) {
+    if (isOpen) document.querySelector("#sidebar .mobile-nav-close").focus();
+    else toggle.focus();
+  }
+}
+
+function closeMobileNav() {
+  setMobileNavOpen(false);
+}
+
+function syncMobileNavAccessibility() {
+  const sidebar = document.querySelector("#sidebar");
+  const isMobile = window.matchMedia("(max-width: 700px)").matches;
+  const isOpen = document.documentElement.classList.contains("mobile-nav-open");
+  sidebar.inert = isMobile && !isOpen;
+  if (isMobile) sidebar.setAttribute("aria-hidden", String(!isOpen));
+  else sidebar.removeAttribute("aria-hidden");
+}
+
+window.addEventListener("resize", () => {
+  if (!window.matchMedia("(max-width: 700px)").matches) closeMobileNav();
+  else syncMobileNavAccessibility();
+});
+
 function renderSettings() {
   const themeOptions = THEME_PALETTES.map((theme) => `
     <button class="theme-choice" type="button" data-theme-option="${theme.id}" aria-pressed="${activeTheme === theme.id}">
@@ -1468,6 +1514,13 @@ function renderSettings() {
       <span class="theme-choice-selected">${activeTheme === theme.id ? "Selected" : ""}</span>
     </button>`).join("");
   app.innerHTML = `${pageHeading("MAKE IT YOURS", "Settings.", "Choose the colors that feel right for your study space.")}
+    <section class="section-card mobile-nav-settings-card">
+      <div class="section-heading"><div><h2>Mobile navigation</h2><p>Choose which side the navigation drawer opens from on smaller screens.</p></div></div>
+      <div class="mobile-nav-side-options" role="group" aria-label="Mobile navigation side">
+        <button class="button ${workspace.mobileNavSide === "left" ? "button-primary" : "button-quiet"}" type="button" data-mobile-nav-side="left" aria-pressed="${workspace.mobileNavSide === "left"}">Left side</button>
+        <button class="button ${workspace.mobileNavSide === "right" ? "button-primary" : "button-quiet"}" type="button" data-mobile-nav-side="right" aria-pressed="${workspace.mobileNavSide === "right"}">Right side</button>
+      </div>
+    </section>
     <section class="section-card theme-settings-card">
       <div class="theme-settings-heading"><div><h2>Theme colors</h2><p>Your choice is saved to your study workspace and applies across devices.</p></div></div>
       <div class="theme-options" role="group" aria-label="Color palettes">${themeOptions}</div>
@@ -1825,6 +1878,14 @@ function downloadQuiz(quizId) {
 document.addEventListener("click", async (event) => {
   const target = event.target.closest("button, a, [data-close-dialog]");
   if (!target) return;
+  if (target.id === "mobile-nav-toggle") {
+    setMobileNavOpen(target.getAttribute("aria-expanded") !== "true");
+    return;
+  }
+  if (target.hasAttribute("data-mobile-nav-close")) {
+    closeMobileNav();
+    return;
+  }
   if (target.hasAttribute("data-retry")) {
     await initialize();
     return;
@@ -1915,6 +1976,19 @@ document.addEventListener("click", async (event) => {
     applyTheme(theme.id);
     renderSettings();
     showToast(`${theme.name} theme saved to your study workspace.`);
+    return;
+  }
+  if (target.dataset.mobileNavSide) {
+    const side = target.dataset.mobileNavSide;
+    if (!["left", "right"].includes(side)) {
+      console.error("An unavailable mobile navigation position was selected.");
+      return;
+    }
+    workspace.mobileNavSide = side;
+    if (!await persistWorkspace()) return;
+    applyMobileNavSide(side);
+    renderSettings();
+    showToast(`Mobile navigation set to the ${side} side.`);
     return;
   }
   if (target.hasAttribute("data-refresh-notes")) {
@@ -2153,6 +2227,10 @@ document.addEventListener("input", (event) => {
 });
 
 document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && document.documentElement.classList.contains("mobile-nav-open")) {
+    closeMobileNav();
+    return;
+  }
   const isSaveShortcut = (event.ctrlKey || event.metaKey)
     && !event.shiftKey
     && !event.altKey
@@ -2283,4 +2361,5 @@ async function initialize() {
   }
 }
 
+syncMobileNavAccessibility();
 initialize();

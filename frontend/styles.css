@@ -211,6 +211,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
 a { color: inherit; text-decoration: none; }
 .app-shell { min-height: 100vh; }
 .sidebar { width: 238px; position: fixed; inset: 0 auto 0 0; display: flex; flex-direction: column; padding: 29px 19px 18px; background: var(--base-deep); border-right: 1px solid var(--line); z-index: 3; }
+.mobile-nav-toggle, .mobile-nav-close, .mobile-nav-backdrop { display: none; }
 .brand { display: flex; align-items: center; gap: 11px; margin: 0 0 53px 5px; font: 800 20px var(--display); letter-spacing: -1px; }
 .brand-dot { color: var(--mint); }
 .brand-mark { width: 25px; height: 25px; display: flex; align-items: end; gap: 3px; padding: 4px; border: 1px solid #355361; border-radius: 8px; background: var(--mint-dark); }
@@ -299,6 +300,8 @@ h1 { margin-bottom: 8px; font-size: clamp(29px, 3.2vw, 39px); line-height: 1.2; 
 .done-text { color: #819092; text-decoration: line-through; }
 .empty-state { padding: 22px 4px; color: var(--muted); font-size: 12px; line-height: 1.6; }
 .theme-settings-card { max-width: 930px; overflow: hidden; }
+.mobile-nav-settings-card { max-width: 930px; margin-bottom: 15px; padding: 20px 22px; }
+.mobile-nav-side-options { display: flex; flex-wrap: wrap; gap: 9px; margin-top: 15px; }
 .theme-settings-heading { padding: 21px 22px 0; }
 .theme-settings-heading h2 { margin: 0 0 5px; font-size: 16px; }
 .theme-settings-heading p { margin: 0; color: var(--muted); font-size: 11px; line-height: 1.55; }
@@ -638,18 +641,32 @@ h1 { margin-bottom: 8px; font-size: clamp(29px, 3.2vw, 39px); line-height: 1.2; 
   .note-outline-empty { margin: 0; padding: 2px 7px; color: var(--faint); font-size: 10px; line-height: 1.5; }
 }
 @media (max-width: 700px) {
-  .sidebar { inset: auto 0 0; width: auto; height: 63px; flex-direction: row; align-items: center; padding: 5px 10px; border-top: 1px solid var(--line); border-right: 0; background: var(--base-deep); }
-  .brand, .sidebar-label, .sidebar-bottom { display: none; }
-  .main-nav { width: 100%; display: flex; justify-content: space-around; gap: 3px; }
-  .nav-link { flex: 1; justify-content: center; gap: 6px; padding: 9px 5px; font-size: 10px; }
-  .nav-icon { font-size: 15px; }
-  .main-panel { margin-left: 0; padding-bottom: 63px; }
+  html, body, * { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--mint) 52%, var(--base-deep)) var(--base-deep); }
+  ::-webkit-scrollbar { width: 6px; height: 6px; }
+  ::-webkit-scrollbar-track { background: var(--base-deep); }
+  ::-webkit-scrollbar-thumb { border: 1px solid var(--base-deep); border-radius: 6px; background: color-mix(in srgb, var(--mint) 52%, var(--panel-light)); }
+  ::-webkit-scrollbar-thumb:active { background: var(--mint); }
+  .sidebar { inset: 0 0 0 auto; width: min(290px, 86vw); height: 100vh; height: 100dvh; flex-direction: column; align-items: stretch; padding: 18px 19px; border-top: 0; border-right: 0; border-left: 1px solid var(--line); transform: translateX(102%); transition: transform .22s ease; z-index: 12; }
+  :root[data-mobile-nav-side="left"] .sidebar { inset: 0 auto 0 0; border-right: 1px solid var(--line); border-left: 0; transform: translateX(-102%); }
+  :root.mobile-nav-open .sidebar, :root[data-mobile-nav-side="left"].mobile-nav-open .sidebar { transform: translateX(0); }
+  .brand { display: flex; margin: 0 0 34px 5px; }
+  .sidebar-label, .sidebar-bottom { display: block; }
+  .mobile-nav-close { display: grid; place-items: center; width: 36px; height: 36px; align-self: flex-end; margin: 0 0 7px; border: 1px solid var(--line); border-radius: 7px; background: var(--panel); color: var(--ink); cursor: pointer; font-size: 22px; }
+  .main-nav { width: auto; display: grid; gap: 5px; }
+  .nav-link { flex: none; justify-content: flex-start; gap: 12px; padding: 11px 12px; font-size: 14px; }
+  .nav-icon { display: inline-flex; font-size: 17px; }
+  .mobile-nav-toggle { position: fixed; right: 16px; bottom: calc(16px + env(safe-area-inset-bottom)); z-index: 20; display: grid; place-items: center; width: 48px; height: 48px; border: 1px solid color-mix(in srgb, var(--mint) 60%, var(--line)); border-radius: 50%; background: var(--mint); color: var(--base-deep); box-shadow: 0 5px 18px #0007; cursor: pointer; font-size: 23px; }
+  :root[data-mobile-nav-side="left"] .mobile-nav-toggle { right: auto; left: 16px; }
+  .mobile-nav-backdrop { position: fixed; inset: 0; z-index: 11; border: 0; background: #070d18b8; }
+  :root.mobile-nav-open { overflow: hidden; }
+  :root.mobile-nav-open .mobile-nav-backdrop { display: block; }
+  .main-panel { margin-left: 0; padding-bottom: 0; }
   .topbar { height: 59px; padding-inline: 19px; }
   .local-badge { font-size: 0; gap: 0; }
   .local-badge span { width: 7px; height: 7px; }
   .topbar-right { gap: 12px; }
-  .page-content { padding: 28px 18px 36px; }
-  .page-content.notes-page-wide { padding: 28px 18px 36px; }
+  .page-content { padding: 28px 18px calc(100px + env(safe-area-inset-bottom)); }
+  .page-content.notes-page-wide { padding: 28px 18px calc(100px + env(safe-area-inset-bottom)); }
   .page-heading { align-items: flex-start; flex-direction: column; gap: 14px; margin-bottom: 22px; }
   .page-heading .button { align-self: stretch; }
   .welcome-grid, .dashboard-lower { grid-template-columns: 1fr; }
@@ -662,7 +679,7 @@ h1 { margin-bottom: 8px; font-size: clamp(29px, 3.2vw, 39px); line-height: 1.2; 
   .stats-rule { display: none; }
   .stats-secondary { align-self: end; padding-bottom: 6px; }
   .quiz-run-card { padding: 18px; }
-  .page-content.notes-page-wide { height: auto; min-height: calc(100vh - 122px); overflow: visible; padding: 18px 18px 28px; }
+  .page-content.notes-page-wide { height: auto; min-height: calc(100vh - 122px); overflow: visible; padding: 18px 18px calc(100px + env(safe-area-inset-bottom)); }
   .notes-layout { display: flex; height: auto; min-height: auto; flex-direction: column; }
   .notes-browser { max-height: 250px; }
   .notes-list { max-height: 105px; }
@@ -685,8 +702,6 @@ h1 { margin-bottom: 8px; font-size: clamp(29px, 3.2vw, 39px); line-height: 1.2; 
   .quiz-draft-actions { flex-wrap: wrap; }
 }
 @media (max-width: 390px) {
-  .nav-link { padding-inline: 1px; font-size: 9px; }
-  .nav-icon { display: none; }
   .course-grid, .quiz-grid { grid-template-columns: 1fr; }
 }
 @media (max-width: 360px) { .nav-link { font-size: 8px; } }

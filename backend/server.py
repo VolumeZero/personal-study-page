@@ -612,6 +612,9 @@ def initialize_database():
             connection.execute(
                 "INSERT OR IGNORE INTO app_metadata (name, value) VALUES ('browser_storage_migrated', '0')"
             )
+            connection.execute(
+                "INSERT OR IGNORE INTO app_metadata (name, value) VALUES ('mobile_nav_side', 'right')"
+            )
 
 
 def read_workspace():
@@ -664,7 +667,7 @@ def read_workspace():
         metadata = {
             row["name"]: row["value"]
             for row in connection.execute(
-                "SELECT name, value FROM app_metadata WHERE name IN ('theme', 'browser_storage_migrated')"
+                "SELECT name, value FROM app_metadata WHERE name IN ('theme', 'browser_storage_migrated', 'mobile_nav_side')"
             )
         }
     return {
@@ -676,6 +679,7 @@ def read_workspace():
         "quizDrafts": quiz_drafts,
         "pausedQuizRuns": paused_quiz_runs,
         "theme": metadata.get("theme", "network"),
+        "mobileNavSide": metadata.get("mobile_nav_side", "right"),
         "browserStorageMigrated": metadata.get("browser_storage_migrated") == "1",
     }
 
@@ -705,6 +709,7 @@ def validate_workspace(data):
     quiz_drafts = data.get("quizDrafts", [])
     paused_quiz_runs = data.get("pausedQuizRuns", {})
     theme = data.get("theme", "network")
+    mobile_nav_side = data.get("mobileNavSide", "right")
     browser_storage_migrated = data.get("browserStorageMigrated", False)
     if not isinstance(quiz_drafts, list):
         raise ValueError("quizDrafts must be an array.")
@@ -712,6 +717,8 @@ def validate_workspace(data):
         raise ValueError("pausedQuizRuns must be an object.")
     if not isinstance(theme, str) or theme not in THEME_IDS:
         raise ValueError("The selected theme is not available.")
+    if not isinstance(mobile_nav_side, str) or mobile_nav_side not in {"left", "right"}:
+        raise ValueError("Mobile navigation position must be left or right.")
     if type(browser_storage_migrated) is not bool:
         raise ValueError("browserStorageMigrated must be true or false.")
     class_ids = set()
@@ -2124,6 +2131,7 @@ class FieldnotesHandler(SimpleHTTPRequestHandler):
                             "browser_storage_migrated",
                             "1" if data.get("browserStorageMigrated", False) else "0",
                         ),
+                        ("mobile_nav_side", data.get("mobileNavSide", "right")),
                     ],
                 )
             if removed_quiz_ids:
