@@ -27,6 +27,7 @@ docker compose down
 - Add timed lectures, labs, exams, and other events; set events to repeat weekly.
 - Assign each class a color so its events are easy to tell apart.
 - Practice the built-in cabling safety quiz, which is stored in SQLite.
+- Shuffle multiple-choice choices for each practice attempt; paused quizzes keep their choice order when resumed.
 - Import other quizzes as `.quiz` packages, assign them to a class on import, and change that class later.
 - Edit quiz titles, question wording, options, answers, AI footnotes, and review notes in Quiz Lab; questions can be added or removed.
 - Best quiz results are saved in SQLite and can be reviewed from each quiz card after completing a practice run.

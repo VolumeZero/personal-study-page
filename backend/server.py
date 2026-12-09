@@ -880,6 +880,21 @@ def validate_workspace(data):
             manual_correct = answer.get("manualCorrect")
             if manual_correct is not None and type(manual_correct) is not bool:
                 raise ValueError("Paused manual review grade must be true, false, or null.")
+        option_orders = progress.get("optionOrders")
+        if option_orders is not None:
+            if not isinstance(option_orders, list) or len(option_orders) != len(questions):
+                raise ValueError("Paused quiz option orders must match the quiz question count.")
+            for question, options in zip(questions, option_orders):
+                if question["type"] != "multiple-choice":
+                    if options is not None:
+                        raise ValueError("Only multiple-choice questions can have shuffled option orders.")
+                    continue
+                if (
+                    not isinstance(options, list)
+                    or not all(isinstance(option, str) for option in options)
+                    or sorted(options) != sorted(question["options"])
+                ):
+                    raise ValueError("Paused quiz options must be a permutation of the original choices.")
         json.dumps(progress, ensure_ascii=False)
 
 

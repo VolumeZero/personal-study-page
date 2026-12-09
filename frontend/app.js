@@ -42,6 +42,7 @@ let calendarRequestId = 0;
 let quizLibrary = [];
 let quizClassFilter = "all";
 let activeQuiz = null;
+let activeQuizOptionOrders = [];
 let viewingBestResult = false;
 let editingQuizId = "";
 let editingQuizDraftId = "";
@@ -1481,8 +1482,11 @@ function renderQuizQuestion() {
     return;
   }
   const value = quizAnswers[quizIndex]?.value ?? "";
+  const options = question.type === "multiple-choice"
+    ? activeQuizOptionOrders[quizIndex] ?? question.options
+    : question.options;
   const body = question.type === "multiple-choice" || question.type === "boolean"
-    ? `<div class="question-options">${question.options.map((option, index) => `<label class="option-row"><input type="radio" name="answer" value="${escapeHtml(option)}" ${value === option ? "checked" : ""}><span>${escapeHtml(option)}</span></label>`).join("")}</div>`
+    ? `<div class="question-options">${options.map((option, index) => `<label class="option-row"><input type="radio" name="answer" value="${escapeHtml(option)}" ${value === option ? "checked" : ""}><span>${escapeHtml(option)}</span></label>`).join("")}</div>`
     : `<textarea class="answer-input" name="answer" placeholder="Write what you remember…">${escapeHtml(value)}</textarea>`;
   const image = renderQuizQuestionImage(activeQuiz, question);
   const percent = Math.round(((quizIndex + 1) / activeQuiz.questions.length) * 100);
@@ -1711,8 +1715,40 @@ async function startQuiz(quizId) {
   if (!await clearPausedQuizProgress(quizId)) return;
   viewingBestResult = false;
   quizIndex = 0;
+  activeQuizOptionOrders = createQuizOptionOrders(activeQuiz);
   quizAnswers = activeQuiz.questions.map(() => ({ value: "", manualCorrect: null }));
   setPage("quiz-run");
+}
+
+function shuffleOptions(options) {
+  const shuffled = [...options];
+  for (let index = shuffled.length - 1; index > 0; index -= 1) {
+    const swapIndex = Math.floor(Math.random() * (index + 1));
+    [shuffled[index], shuffled[swapIndex]] = [shuffled[swapIndex], shuffled[index]];
+  }
+  if (shuffled.length > 1 && shuffled.every((option, index) => option === options[index])) {
+    shuffled.push(shuffled.shift());
+  }
+  return shuffled;
+}
+
+function createQuizOptionOrders(quiz) {
+  return quiz.questions.map((question) =>
+    question.type === "multiple-choice" ? shuffleOptions(question.options) : null
+  );
+}
+
+function isValidQuizOptionOrders(quiz, orders) {
+  return Array.isArray(orders)
+    && orders.length === quiz.questions.length
+    && orders.every((options, index) => {
+      const question = quiz.questions[index];
+      if (question.type !== "multiple-choice") return options === null;
+      if (!Array.isArray(options) || options.length !== question.options.length) return false;
+      const sortedOptions = [...options].sort();
+      const sortedQuestionOptions = [...question.options].sort();
+      return sortedOptions.every((option, optionIndex) => option === sortedQuestionOptions[optionIndex]);
+    });
 }
 
 async function resumeQuiz(quizId) {
@@ -1730,6 +1766,9 @@ async function resumeQuiz(quizId) {
   }
   activeQuiz = quiz;
   viewingBestResult = false;
+  activeQuizOptionOrders = isValidQuizOptionOrders(quiz, progress.optionOrders)
+    ? progress.optionOrders
+    : createQuizOptionOrders(quiz);
   quizIndex = progress.index;
   quizAnswers = progress.answers.map((answer) => ({
     value: typeof answer?.value === "string" ? answer.value : "",
@@ -1748,6 +1787,7 @@ async function pauseQuiz() {
       value: answer?.value ?? "",
       manualCorrect: answer?.manualCorrect ?? null
     })),
+    optionOrders: activeQuizOptionOrders,
     savedAt: new Date().toISOString()
   });
   if (!saved) return;
