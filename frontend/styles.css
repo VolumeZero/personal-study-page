@@ -379,13 +379,14 @@ h1 { margin-bottom: 8px; font-size: clamp(29px, 3.2vw, 39px); line-height: 1.2; 
 .dashboard-widget-move { display: flex; gap: 2px; }
 .dashboard-widget-move .icon-button { width: 26px; height: 26px; border-color: var(--line); font-size: 14px; }
 .dashboard-widget-move .icon-button:disabled { color: var(--faint); opacity: .4; cursor: not-allowed; }
-.theme-settings-card { max-width: 930px; overflow: hidden; }
+.theme-settings-card { max-width: 930px; margin-bottom: 15px; overflow: hidden; }
 .mobile-nav-settings-card { max-width: 930px; margin-bottom: 15px; padding: 20px 22px; }
 .dashboard-settings-card { max-width: 930px; margin-bottom: 15px; padding: 20px 22px; }
+.mobile-nav-settings-card .section-heading, .dashboard-settings-card .section-heading { padding: 0 0 14px; }
 .dashboard-settings-actions { display: flex; justify-content: flex-end; margin-top: 12px; }
-.mobile-nav-side-options { display: flex; flex-wrap: wrap; gap: 9px; margin-top: 15px; }
+.mobile-nav-side-options { display: flex; flex-wrap: wrap; gap: 9px; margin-top: 0; }
 .theme-settings-heading { padding: 21px 22px 0; }
-.theme-settings-heading h2 { margin: 0 0 5px; font-size: 16px; }
+.theme-settings-heading h2 { margin: 0 0 5px; font-size: 15px; }
 .theme-settings-heading p { margin: 0; color: var(--muted); font-size: 11px; line-height: 1.55; }
 .theme-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(215px, 1fr)); gap: 11px; padding: 17px 22px 22px; }
 .theme-choice { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 11px 8px; padding: 10px; border: 1px solid var(--line); border-radius: 9px; background: var(--base-deep); text-align: left; cursor: pointer; transition: border-color .15s, background .15s; }

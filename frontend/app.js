@@ -1850,14 +1850,14 @@ function renderSettings() {
         <button class="button ${workspace.mobileNavSide === "right" ? "button-primary" : "button-quiet"}" type="button" data-mobile-nav-side="right" aria-pressed="${workspace.mobileNavSide === "right"}">Right side</button>
       </div>
     </section>
-    <section class="section-card theme-settings-card">
-      <div class="theme-settings-heading"><div><h2>Theme colors</h2><p>Your choice is saved to your study workspace and applies across devices.</p></div></div>
-      <div class="theme-options" role="group" aria-label="Color palettes">${themeOptions}</div>
-    </section>
     <section class="section-card dashboard-settings-card">
       <div class="section-heading"><div><h2>Overview widgets</h2><p>Choose which widgets to show, set their width, and arrange their order. Changes save automatically.</p></div></div>
       <div id="dashboard-widget-controls" class="dashboard-widget-controls"></div>
       <div class="dashboard-settings-actions"><button class="button button-quiet" type="button" data-reset-dashboard-layout>Reset layout</button></div>
+    </section>
+    <section class="section-card theme-settings-card">
+      <div class="theme-settings-heading"><div><h2>Theme colors</h2><p>Your choice is saved to your study workspace and applies across devices.</p></div></div>
+      <div class="theme-options" role="group" aria-label="Color palettes">${themeOptions}</div>
     </section>`;
   renderDashboardWidgetControls();
 }
