@@ -10,6 +10,8 @@ import os
 import re
 import shutil
 import sqlite3
+import subprocess
+import tempfile
 import threading
 import time
 import uuid
@@ -18,7 +20,7 @@ from contextlib import closing
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.error import HTTPError, URLError
-from urllib.parse import parse_qs, urlencode, urlsplit
+from urllib.parse import parse_qs, unquote_to_bytes, urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -37,6 +39,10 @@ MAX_REQUEST_SIZE = 5 * 1024 * 1024
 MAX_NOTE_REQUEST_SIZE = 2 * 1024 * 1024
 MAX_NOTE_IMAGE_SIZE = 20 * 1024 * 1024
 MAX_QUIZ_PACKAGE_SIZE = 25 * 1024 * 1024
+MAX_DOCX_CONVERSION_SIZE = 25 * 1024 * 1024
+MAX_CONVERTED_PDF_SIZE = 100 * 1024 * 1024
+MAX_DOCX_UNCOMPRESSED_SIZE = 100 * 1024 * 1024
+DOCX_CONVERSION_TIMEOUT = 90
 MAX_SEARCH_QUERY_LENGTH = 200
 MAX_CALENDAR_REQUEST_SIZE = 32 * 1024
 NOTE_IMAGE_DIRECTORY = ".fieldnotes-images"
@@ -1652,6 +1658,70 @@ def save_imported_quiz(payload, file_name, class_id):
     return quiz
 
 
+def convert_docx_to_pdf(payload):
+    if not zipfile.is_zipfile(io.BytesIO(payload)):
+        raise ValueError("That file is not a valid DOCX document.")
+    try:
+        with zipfile.ZipFile(io.BytesIO(payload)) as archive:
+            entries = archive.infolist()
+            if (
+                len(entries) > 10_000
+                or sum(entry.file_size for entry in entries) > MAX_DOCX_UNCOMPRESSED_SIZE
+            ):
+                raise ValueError("The DOCX file is too large to convert.")
+            required_parts = {"[Content_Types].xml", "_rels/.rels", "word/document.xml"}
+            if not required_parts.issubset({entry.filename for entry in entries}):
+                raise ValueError("That file is missing required DOCX content.")
+    except zipfile.BadZipFile as error:
+        raise ValueError("That file is not a valid DOCX document.") from error
+
+    with tempfile.TemporaryDirectory(prefix="fieldnotes-docx-") as temporary_directory:
+        temporary_path = Path(temporary_directory)
+        input_path = temporary_path / "document.docx"
+        output_path = temporary_path / "document.pdf"
+        profile_path = temporary_path / "profile"
+        input_path.write_bytes(payload)
+        try:
+            result = subprocess.run(
+                [
+                    "libreoffice",
+                    "--headless",
+                    "--nologo",
+                    "--nodefault",
+                    "--norestore",
+                    f"-env:UserInstallation={profile_path.as_uri()}",
+                    "--convert-to",
+                    "pdf",
+                    "--outdir",
+                    str(temporary_path),
+                    str(input_path),
+                ],
+                cwd=temporary_directory,
+                capture_output=True,
+                check=False,
+                timeout=DOCX_CONVERSION_TIMEOUT,
+            )
+        except subprocess.TimeoutExpired as error:
+            raise TimeoutError(
+                "The conversion took too long. Try a smaller document."
+            ) from error
+        if result.returncode != 0 or not output_path.is_file():
+            logging.warning(
+                "LibreOffice could not convert a DOCX file (exit %s): %s",
+                result.returncode,
+                result.stderr.decode("utf-8", "replace")[-2000:],
+            )
+            raise RuntimeError(
+                "LibreOffice could not convert this document. It may be damaged or use unsupported features."
+            )
+        if output_path.stat().st_size > MAX_CONVERTED_PDF_SIZE:
+            raise ValueError("The converted PDF is too large to download.")
+        pdf_data = output_path.read_bytes()
+        if not pdf_data.startswith(b"%PDF-"):
+            raise RuntimeError("The converter did not produce a valid PDF.")
+        return pdf_data
+
+
 class FieldnotesHandler(SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=str(WEB_ROOT), **kwargs)
@@ -1863,6 +1933,55 @@ class FieldnotesHandler(SimpleHTTPRequestHandler):
 
     def do_POST(self):
         path = urlsplit(self.path).path
+        if path == "/api/convert/docx-to-pdf":
+            try:
+                try:
+                    file_name = unquote_to_bytes(
+                        self.headers.get("X-Fieldnotes-File-Name", "")
+                    ).decode("utf-8")
+                except UnicodeDecodeError as error:
+                    raise ValueError("The selected filename is invalid.") from error
+                if (
+                    not file_name.lower().endswith(".docx")
+                    or "/" in file_name
+                    or "\\" in file_name
+                ):
+                    raise ValueError("Select a .docx Word document to convert.")
+                try:
+                    content_length = int(self.headers.get("Content-Length", "0"))
+                except ValueError as error:
+                    raise ValueError("Invalid Content-Length.") from error
+                if content_length <= 0 or content_length > MAX_DOCX_CONVERSION_SIZE:
+                    self.send_json(
+                        413,
+                        {"error": "DOCX files must be between 1 byte and 25 MB."},
+                    )
+                    return
+                payload = self.rfile.read(content_length)
+                if len(payload) != content_length:
+                    raise ValueError("The uploaded DOCX file was incomplete.")
+                pdf_data = convert_docx_to_pdf(payload)
+                self.send_response(200)
+                self.send_header("Content-Type", "application/pdf")
+                self.send_header("Content-Length", str(len(pdf_data)))
+                self.send_header(
+                    "Content-Disposition", 'attachment; filename="converted.pdf"'
+                )
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.end_headers()
+                self.wfile.write(pdf_data)
+            except ValueError as error:
+                self.send_json(400, {"error": str(error)})
+            except TimeoutError as error:
+                logging.warning("DOCX conversion timed out.")
+                self.send_json(504, {"error": str(error)})
+            except RuntimeError as error:
+                self.send_json(422, {"error": str(error)})
+            except OSError:
+                logging.exception("Could not run the DOCX converter.")
+                self.send_json(500, {"error": "The DOCX converter could not process this file."})
+            return
         if path == "/api/quizzes/images":
             query = parse_qs(urlsplit(self.path).query)
             quiz_id = query.get("quizId", [""])[0]

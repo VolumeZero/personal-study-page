@@ -37,7 +37,8 @@ const DEFAULT_DASHBOARD_LAYOUT = {
 const MAX_PINNED_NOTES = 20;
 const app = document.querySelector("#app");
 const toast = document.querySelector("#toast");
-const titles = { dashboard: "Overview", classes: "My classes", assignments: "Assignments", calendar: "Calendar", quizzes: "Quiz lab", notes: "Notes", settings: "Settings", "quiz-run": "Quiz lab", "quiz-results": "Quiz results" };
+const titles = { dashboard: "Overview", classes: "My classes", assignments: "Assignments", calendar: "Calendar", quizzes: "Quiz lab", notes: "Notes", converter: "File converter", settings: "Settings", "quiz-run": "Quiz lab", "quiz-results": "Quiz results" };
+const MAX_DOCX_FILE_SIZE = 25 * 1024 * 1024;
 let page = "dashboard";
 let activeTheme = "network";
 let workspace = {
@@ -491,6 +492,7 @@ function render() {
   else if (page === "calendar") void renderCalendar();
   else if (page === "quizzes") renderQuizzes();
   else if (page === "notes") void renderNotes();
+  else if (page === "converter") renderFileConverter();
   else if (page === "settings") renderSettings();
   else if (page === "quiz-run") renderQuizQuestion();
   else if (page === "quiz-results") renderQuizResults();
@@ -1855,6 +1857,77 @@ function renderSettings() {
   renderDashboardWidgetControls();
 }
 
+function renderFileConverter() {
+  app.innerHTML = `${pageHeading("FILE UTILITIES", "File converter.", "Convert Word documents to PDF. Documents are processed on your server and discarded after conversion.")}
+    <section class="section-card file-converter-card">
+      <div class="section-heading"><div><h2>Word to PDF</h2><p>Upload a .docx document and download the converted PDF.</p></div></div>
+      <div class="file-converter-form">
+        <label class="file-converter-label" for="docx-file-input">Choose a Word document</label>
+        <input id="docx-file-input" class="file-converter-input" type="file" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" aria-describedby="docx-converter-help docx-converter-status">
+        <p id="docx-converter-help" class="file-converter-help">DOCX only. Maximum file size: 25 MB.</p>
+        <button class="button button-primary" type="button" data-convert-docx disabled>Convert to PDF</button>
+        <p id="docx-converter-status" class="file-converter-status" role="status" aria-live="polite">Choose a file to begin.</p>
+      </div>
+    </section>`;
+}
+
+async function convertSelectedDocx() {
+  const fileInput = app.querySelector("#docx-file-input");
+  const button = app.querySelector("[data-convert-docx]");
+  const status = app.querySelector("#docx-converter-status");
+  const file = fileInput?.files?.[0];
+  if (!file || !button || !status) return;
+  if (!file.name.toLowerCase().endsWith(".docx") || file.size > MAX_DOCX_FILE_SIZE) {
+    status.dataset.error = "true";
+    status.textContent = file.size > MAX_DOCX_FILE_SIZE
+      ? "This file is larger than the 25 MB limit."
+      : "Choose a .docx Word document.";
+    return;
+  }
+
+  fileInput.disabled = true;
+  button.disabled = true;
+  button.textContent = "Converting…";
+  status.dataset.error = "false";
+  status.textContent = `Converting ${file.name}…`;
+  try {
+    const response = await fetch("/api/convert/docx-to-pdf", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "X-Fieldnotes-File-Name": encodeURIComponent(file.name)
+      },
+      body: file
+    });
+    if (!response.ok) {
+      const data = await response.json();
+      throw new Error(data.error || `Conversion failed with status ${response.status}.`);
+    }
+    const pdf = await response.blob();
+    if (!pdf.size || pdf.type !== "application/pdf") {
+      throw new Error("The server did not return a valid PDF.");
+    }
+    const url = URL.createObjectURL(pdf);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = file.name.replace(/\.docx$/i, ".pdf");
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    status.textContent = `Converted ${file.name} and downloaded the PDF.`;
+  } catch (error) {
+    console.error("DOCX to PDF conversion failed.", error);
+    status.dataset.error = "true";
+    status.textContent = error.message || "The document could not be converted.";
+    showToast(status.textContent);
+  } finally {
+    fileInput.disabled = false;
+    button.disabled = !fileInput.files?.[0] || fileInput.files[0].size > MAX_DOCX_FILE_SIZE;
+    button.textContent = "Convert to PDF";
+  }
+}
+
 function renderQuizQuestion() {
   const question = activeQuiz.questions[quizIndex];
   if (!question) {
@@ -2220,6 +2293,10 @@ document.addEventListener("click", async (event) => {
   }
   if (target.hasAttribute("data-mobile-nav-close")) {
     closeMobileNav();
+    return;
+  }
+  if (target.hasAttribute("data-convert-docx")) {
+    await convertSelectedDocx();
     return;
   }
   if (target.dataset.moveDashboardWidget) {
@@ -2664,6 +2741,23 @@ document.querySelector("#assignment-form").addEventListener("submit", async (eve
 });
 
 document.addEventListener("change", async (event) => {
+  if (event.target.matches("#docx-file-input")) {
+    const file = event.target.files?.[0];
+    const button = app.querySelector("[data-convert-docx]");
+    const status = app.querySelector("#docx-converter-status");
+    if (!button || !status) return;
+    const validFile = file?.name.toLowerCase().endsWith(".docx") && file.size <= MAX_DOCX_FILE_SIZE;
+    button.disabled = !validFile;
+    status.dataset.error = file && !validFile ? "true" : "false";
+    status.textContent = !file
+      ? "Choose a file to begin."
+      : file.size > MAX_DOCX_FILE_SIZE
+        ? "This file is larger than the 25 MB limit."
+        : !file.name.toLowerCase().endsWith(".docx")
+          ? "Choose a .docx Word document."
+          : `Ready to convert ${file.name}.`;
+    return;
+  }
   const dashboardControl = event.target.closest("[data-dashboard-widget-setting]");
   if (dashboardControl) {
     const widgetId = dashboardControl.dataset.dashboardWidgetId;

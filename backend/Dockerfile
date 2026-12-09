@@ -8,6 +8,8 @@ RUN npm run build:notes-editor
 
 FROM python:3.13-alpine
 
+RUN apk add --no-cache libreoffice-writer ttf-liberation
+
 WORKDIR /app
 ENV PYTHONDONTWRITEBYTECODE=1
 COPY backend/server.py backend/default_quiz.py ./backend/
