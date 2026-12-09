@@ -32,6 +32,7 @@ VAPID_PRIVATE_KEY_PATH = Path(
     os.environ.get("VAPID_PRIVATE_KEY_PATH", str(DATABASE_PATH.parent / "vapid_private.pem"))
 )
 VAPID_SUBJECT = os.environ.get("VAPID_SUBJECT", "mailto:fieldnotes@example.com")
+SERVER_STARTED_AT = time.monotonic()
 MAX_REQUEST_SIZE = 5 * 1024 * 1024
 MAX_NOTE_REQUEST_SIZE = 2 * 1024 * 1024
 MAX_NOTE_IMAGE_SIZE = 20 * 1024 * 1024
@@ -1609,6 +1610,23 @@ class FieldnotesHandler(SimpleHTTPRequestHandler):
 
     def do_GET(self):
         path = urlsplit(self.path).path
+        if path == "/api/server-status":
+            try:
+                disk = shutil.disk_usage(DATABASE_PATH.parent)
+                self.send_json(
+                    200,
+                    {
+                        "uptimeSeconds": max(0, int(time.monotonic() - SERVER_STARTED_AT)),
+                        "diskTotalBytes": disk.total,
+                        "diskUsedBytes": disk.used,
+                        "diskFreeBytes": disk.free,
+                        "databaseBytes": DATABASE_PATH.stat().st_size,
+                    },
+                )
+            except OSError:
+                logging.exception("Could not read server status.")
+                self.send_json(500, {"error": "Could not read server status."})
+            return
         if path == "/api/quizzes/images":
             query = parse_qs(urlsplit(self.path).query)
             quiz_id = query.get("quizId", [""])[0]

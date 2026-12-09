@@ -10,9 +10,9 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/styles.css?v=14">
+    <link rel="stylesheet" href="/styles.css?v=16">
     <script src="/notes-editor.bundle.js?v=3" defer></script>
-    <script src="/app.js?v=19" defer></script>
+    <script src="/app.js?v=21" defer></script>
   </head>
   <body>
     <div class="app-shell">
@@ -33,11 +33,19 @@
           <button class="nav-link" data-view="settings"><span class="nav-icon">⚙</span>Settings</button>
         </nav>
         <div class="sidebar-bottom">
-          <div class="status-card">
+          <section class="status-card server-status-card" aria-label="Server system status">
             <span class="status-light"></span>
-            <div><strong>All your notes,</strong><br><span>right where you left them.</span></div>
-          </div>
-          <div class="sidebar-foot">YOUR PRIVATE STUDY SPACE</div>
+            <div class="server-status-copy">
+              <div class="server-status-heading"><strong id="server-status-label">Checking server…</strong><span id="server-uptime">Checking…</span></div>
+              <div class="server-disk-heading"><span>Disk usage</span><strong id="server-disk-percent">--</strong></div>
+              <div id="server-disk-meter" class="server-disk-meter" role="progressbar" aria-label="Data volume disk usage" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-valuetext="Loading">
+                <span id="server-disk-fill"></span>
+              </div>
+              <div class="server-disk-details"><span id="server-disk-used">Loading storage…</span><span id="server-disk-free"></span></div>
+              <div class="server-database-row"><span>SQLite database</span><strong id="server-database-size">--</strong></div>
+            </div>
+          </section>
+          <div class="sidebar-foot">YOUR PRIVATE STUDY SERVER</div>
         </div>
       </aside>
       <main class="main-panel">

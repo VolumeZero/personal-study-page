@@ -90,6 +90,67 @@ function classForNotesFolder(folder) {
   return workspace.classes.find((item) => classNotesFolderName(item.name).toLowerCase() === folderName) ?? null;
 }
 
+function formatBytes(bytes) {
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let value = bytes;
+  let unitIndex = 0;
+  while (value >= 1024 && unitIndex < units.length - 1) {
+    value /= 1024;
+    unitIndex += 1;
+  }
+  const precision = unitIndex === 0 || value >= 10 ? 0 : 1;
+  return `${value.toFixed(precision)} ${units[unitIndex]}`;
+}
+
+function formatUptime(seconds) {
+  const days = Math.floor(seconds / 86400);
+  const hours = Math.floor((seconds % 86400) / 3600);
+  const minutes = Math.floor((seconds % 3600) / 60);
+  if (days) return `${days}d ${hours}h`;
+  if (hours) return `${hours}h ${minutes}m`;
+  if (minutes) return `${minutes}m`;
+  return `${seconds}s`;
+}
+
+async function loadServerStatus() {
+  const card = document.querySelector(".server-status-card");
+  try {
+    const response = await fetch("/api/server-status");
+    if (!response.ok) throw new Error(`Server status request failed with status ${response.status}.`);
+    const status = await response.json();
+    const values = [status.uptimeSeconds, status.diskTotalBytes, status.diskUsedBytes, status.diskFreeBytes, status.databaseBytes];
+    if (!values.every((value) => Number.isFinite(value) && value >= 0) || status.diskTotalBytes === 0) {
+      throw new Error("The server returned invalid system status data.");
+    }
+
+    const diskPercent = Math.min(100, Math.round(status.diskUsedBytes / status.diskTotalBytes * 100));
+    const diskMeter = document.querySelector("#server-disk-meter");
+    document.querySelector("#server-status-label").textContent = "Server online";
+    document.querySelector("#server-uptime").textContent = `Up ${formatUptime(Math.floor(status.uptimeSeconds))}`;
+    document.querySelector("#server-disk-percent").textContent = `${diskPercent}%`;
+    document.querySelector("#server-disk-used").textContent = `${formatBytes(status.diskUsedBytes)} used`;
+    document.querySelector("#server-disk-free").textContent = `${formatBytes(status.diskFreeBytes)} free`;
+    document.querySelector("#server-database-size").textContent = formatBytes(status.databaseBytes);
+    document.querySelector("#server-disk-fill").style.width = `${diskPercent}%`;
+    diskMeter.setAttribute("aria-valuenow", String(diskPercent));
+    diskMeter.setAttribute("aria-valuetext", `${diskPercent}% used`);
+    card.classList.remove("is-unavailable");
+  } catch (error) {
+    console.error("Could not load server status.", error);
+    document.querySelector("#server-status-label").textContent = "Status unavailable";
+    document.querySelector("#server-uptime").textContent = "Unavailable";
+    document.querySelector("#server-disk-percent").textContent = "--";
+    document.querySelector("#server-disk-used").textContent = "Storage unavailable";
+    document.querySelector("#server-disk-free").textContent = "";
+    document.querySelector("#server-database-size").textContent = "--";
+    document.querySelector("#server-disk-fill").style.width = "0";
+    const diskMeter = document.querySelector("#server-disk-meter");
+    diskMeter.setAttribute("aria-valuenow", "0");
+    diskMeter.setAttribute("aria-valuetext", "Unavailable");
+    card.classList.add("is-unavailable");
+  }
+}
+
 document.documentElement.dataset.theme = activeTheme;
 
 async function readServerWorkspace() {
@@ -2387,3 +2448,5 @@ async function initialize() {
 
 syncMobileNavAccessibility();
 initialize();
+loadServerStatus();
+window.setInterval(loadServerStatus, 60_000);

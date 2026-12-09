@@ -230,6 +230,20 @@ a { color: inherit; text-decoration: none; }
 .status-card { display: flex; gap: 10px; align-items: flex-start; background: var(--panel); border: 1px solid var(--line); border-radius: 9px; padding: 13px 12px; color: #cad3df; font-size: 11px; line-height: 1.65; }
 .status-card strong { color: #e6edf5; font-weight: 600; }
 .status-card span:not(.status-light) { color: var(--muted); }
+.server-status-card { gap: 9px; padding: 11px 10px; }
+.server-status-card .status-light { margin-top: 4px; }
+.server-status-card.is-unavailable .status-light { background: var(--red); box-shadow: 0 0 9px color-mix(in srgb, var(--red) 33%, transparent); }
+.server-status-copy { flex: 1; min-width: 0; }
+.server-status-heading, .server-disk-heading, .server-disk-details, .server-database-row { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+.server-status-heading { margin-bottom: 8px; }
+.server-status-heading strong { color: var(--mint); font-size: 11px; }
+.server-status-heading span { overflow: hidden; font: 10px var(--mono); text-overflow: ellipsis; white-space: nowrap; }
+.server-disk-heading { color: #cbd4df; font-size: 10px; line-height: 1.4; }
+.server-disk-heading strong, .server-database-row strong { color: #e6edf5; font: 500 10px var(--mono); }
+.server-disk-meter { height: 5px; margin: 5px 0; overflow: hidden; border-radius: 5px; background: var(--base-deep); }
+.server-disk-meter span { display: block; width: 0; height: 100%; border-radius: inherit; background: linear-gradient(90deg, var(--mint-dark), var(--mint)); transition: width .35s ease; }
+.server-disk-details { color: var(--faint); font: 9px var(--mono); }
+.server-database-row { margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--line); font-size: 10px; }
 .status-light, .local-badge span { display: inline-block; flex: 0 0 auto; margin-top: 5px; width: 7px; height: 7px; border-radius: 50%; background: var(--mint); box-shadow: 0 0 9px color-mix(in srgb, var(--mint) 33%, transparent); }
 .sidebar-foot { margin: 17px 4px 0; font-size: 9px; letter-spacing: .08em; }
 .main-panel { min-height: 100vh; margin-left: 238px; }
@@ -660,6 +674,7 @@ h1 { margin-bottom: 8px; font-size: clamp(29px, 3.2vw, 39px); line-height: 1.2; 
   .nav-link { flex: none; justify-content: flex-start; gap: 12px; padding: 11px 12px; font-size: 14px; }
   .nav-icon { display: inline-flex; font-size: 17px; }
   .mobile-nav-toggle { position: fixed; right: 16px; bottom: calc(16px + env(safe-area-inset-bottom)); z-index: 20; display: grid; place-items: center; width: 48px; height: 48px; border: 1px solid color-mix(in srgb, var(--mint) 60%, var(--line)); border-radius: 50%; background: var(--mint); color: var(--base-deep); box-shadow: 0 5px 18px #0007; cursor: pointer; font-size: 23px; }
+  :root.mobile-nav-open .mobile-nav-toggle { visibility: hidden; pointer-events: none; }
   :root[data-mobile-nav-side="left"] .mobile-nav-toggle { right: auto; left: 16px; }
   .mobile-nav-backdrop { position: fixed; inset: 0; z-index: 11; border: 0; background: #070d18b8; }
   :root.mobile-nav-open { overflow: hidden; }

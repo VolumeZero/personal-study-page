@@ -39,6 +39,7 @@ docker compose down
 - Create quizzes manually, save incomplete quiz drafts, and finish them later from Quiz Lab; drafts are saved in SQLite.
 - Choose from 15 color palettes in Settings; your selection is saved in SQLite and follows your workspace across devices.
 - Open mobile navigation from the top bar and choose whether its drawer opens on the left or right in Settings.
+- View server uptime, disk usage for the app data volume, and SQLite database size in the navigation sidebar.
 - Write and preview Markdown notes in folders, stored as ordinary `.md` files. Export any note as a `.md` file. Paste images into a note, resize them by dragging their corners, and keep the image files stored with the notes.
 - Browse and jump between note headings with the desktop outline panel.
 - Classes, assignments, quizzes, quiz drafts, paused quiz progress, theme selection,
