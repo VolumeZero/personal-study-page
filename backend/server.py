@@ -440,11 +440,16 @@ def document_path_from_id(file_id):
     return relative_path
 
 
-def create_wopi_token(file_id):
+def create_wopi_token(file_id, read_only=False):
     expires = int(time.time()) + MAX_WOPI_TOKEN_AGE
     payload = base64.urlsafe_b64encode(
         json.dumps(
-            {"fileId": file_id, "expires": expires, "nonce": secrets.token_urlsafe(16)},
+            {
+                "fileId": file_id,
+                "expires": expires,
+                "nonce": secrets.token_urlsafe(16),
+                "readOnly": read_only,
+            },
             separators=(",", ":"),
         ).encode("utf-8")
     ).decode("ascii").rstrip("=")
@@ -452,7 +457,7 @@ def create_wopi_token(file_id):
     return f"{payload}.{base64.urlsafe_b64encode(signature).decode('ascii').rstrip('=')}", expires
 
 
-def valid_wopi_token(file_id, token):
+def decode_valid_wopi_token(file_id, token):
     try:
         payload, supplied_signature = token.split(".", 1)
         signature = hmac.new(
@@ -460,20 +465,25 @@ def valid_wopi_token(file_id, token):
         ).digest()
         expected_signature = base64.urlsafe_b64encode(signature).decode("ascii").rstrip("=")
         if not hmac.compare_digest(supplied_signature, expected_signature):
-            return False
+            return None
         decoded = base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4))
         token_data = json.loads(decoded.decode("utf-8"))
-        return (
+        if not isinstance(token_data, dict):
+            return None
+        is_valid = (
             token_data.get("fileId") == file_id
             and isinstance(token_data.get("expires"), int)
             and int(time.time()) <= token_data["expires"]
+            and type(token_data.get("readOnly", False)) is bool
         )
+        return token_data if is_valid else None
     except (ValueError, UnicodeDecodeError, binascii.Error, json.JSONDecodeError):
-        return False
+        return None
 
 
-def collabora_edit_action(extension):
-    cached = COLLABORA_ACTION_CACHE.get(extension)
+def collabora_action(extension, action_name):
+    cache_key = (extension, action_name)
+    cached = COLLABORA_ACTION_CACHE.get(cache_key)
     if cached:
         return cached
     discovery_url = f"{COLLABORA_URL}/hosting/discovery"
@@ -483,17 +493,23 @@ def collabora_edit_action(extension):
     if len(discovery) > MAX_COLLABORA_DISCOVERY_SIZE:
         raise ValueError("Collabora discovery response is too large.")
     root = ElementTree.fromstring(discovery)
+    edit_fallback_url = ""
     for action in root.iter():
         if (
             action.tag.rsplit("}", 1)[-1] == "action"
             and action.get("ext", "").lower() == extension.lstrip(".").lower()
-            and action.get("name") == "edit"
         ):
             url = action.get("urlsrc")
-            if url:
-                COLLABORA_ACTION_CACHE[extension] = url
+            if url and action.get("name") == action_name:
+                COLLABORA_ACTION_CACHE[cache_key] = url
                 return url
-    raise ValueError("Collabora does not support editing this file type.")
+            if url and action_name == "view" and action.get("name") == "edit":
+                edit_fallback_url = url
+    if edit_fallback_url:
+        COLLABORA_ACTION_CACHE[cache_key] = edit_fallback_url
+        return edit_fallback_url
+    action_label = "editing" if action_name == "edit" else "viewing"
+    raise ValueError(f"Collabora does not support {action_label} this file type.")
 
 
 def class_notes_folder_name(class_name):
@@ -753,6 +769,55 @@ def search_notes(query, folder):
             )
     results.sort(key=lambda item: item["path"].casefold())
     return {"query": query, "folder": folder, "results": results}
+
+
+def search_documents(query):
+    terms = [term.casefold() for term in query.split()]
+    if not terms:
+        raise ValueError("Enter one or more search terms.")
+    if len(query) > MAX_SEARCH_QUERY_LENGTH:
+        raise ValueError(f"Search is limited to {MAX_SEARCH_QUERY_LENGTH} characters.")
+
+    results = []
+    result_count = 0
+
+    def raise_walk_error(error):
+        raise error
+
+    for current, directory_names, file_names in os.walk(
+        DOCUMENTS_ROOT, followlinks=False, onerror=raise_walk_error
+    ):
+        current_path = Path(current)
+        directory_names[:] = sorted(
+            name for name in directory_names
+            if not (current_path / name).is_symlink()
+        )
+        for name in file_names:
+            path = current_path / name
+            if path.is_symlink() or not all(term in name.casefold() for term in terms):
+                continue
+            result_count += 1
+            relative = path.relative_to(DOCUMENTS_ROOT).as_posix()
+            extension = path.suffix.lower()
+            results.append({
+                "path": relative,
+                "name": path.name,
+                "modified": path.stat().st_mtime,
+                "size": path.stat().st_size,
+                "extension": extension,
+                "canEdit": extension in COLLABORA_DOCUMENT_EXTENSIONS,
+                "preview": "markdown" if extension == ".md" else "pdf" if extension == ".pdf" else "",
+            })
+            if len(results) > 100:
+                results.sort(key=lambda item: item["path"].casefold())
+                results.pop()
+    results.sort(key=lambda item: item["path"].casefold())
+    return {
+        "query": query,
+        "results": results,
+        "truncated": result_count > 100,
+        "collabora": collabora_configuration(),
+    }
 
 
 def connect_database():
@@ -2315,7 +2380,8 @@ class FieldnotesHandler(SimpleHTTPRequestHandler):
             return None
         query = parse_qs(urlsplit(self.path).query)
         token = query.get("access_token", [""])[0]
-        if not valid_wopi_token(file_id, token):
+        token_data = decode_valid_wopi_token(file_id, token)
+        if token_data is None:
             self.send_wopi_response(401)
             return None
         try:
@@ -2327,13 +2393,14 @@ class FieldnotesHandler(SimpleHTTPRequestHandler):
         if not document.is_file() or document.suffix.lower() not in COLLABORA_DOCUMENT_EXTENSIONS:
             self.send_wopi_response(404)
             return None
-        return document
+        return document, token_data.get("readOnly", False)
 
     def handle_wopi_get(self, route_match):
         file_id, contents = route_match.groups()
-        document = self.wopi_document(file_id)
-        if document is None:
+        wopi_file = self.wopi_document(file_id)
+        if wopi_file is None:
             return
+        document, read_only = wopi_file
         try:
             if contents:
                 body = document.read_bytes()
@@ -2350,11 +2417,11 @@ class FieldnotesHandler(SimpleHTTPRequestHandler):
                 "OwnerId": "fieldnotes",
                 "UserId": "fieldnotes-user",
                 "UserFriendlyName": "Fieldnotes user",
-                "UserCanWrite": True,
+                "UserCanWrite": not read_only,
                 "UserCanRename": False,
                 "UserCanNotWriteRelative": True,
-                "SupportsUpdate": True,
-                "SupportsLocks": True,
+                "SupportsUpdate": not read_only,
+                "SupportsLocks": not read_only,
                 "Version": f"{stat.st_mtime_ns}-{stat.st_size}",
             }
             body = json.dumps(info).encode("utf-8")
@@ -2369,10 +2436,14 @@ class FieldnotesHandler(SimpleHTTPRequestHandler):
 
     def handle_wopi_post(self, route_match):
         file_id, contents = route_match.groups()
-        document = self.wopi_document(file_id)
-        if document is None:
+        wopi_file = self.wopi_document(file_id)
+        if wopi_file is None:
             return
+        document, read_only = wopi_file
         operation = self.headers.get("X-WOPI-Override", "").upper()
+        if read_only and operation != "GET_LOCK":
+            self.send_wopi_response(403)
+            return
         lock_id = self.headers.get("X-WOPI-Lock", "")
         if contents:
             if operation != "PUT":
@@ -2528,13 +2599,19 @@ class FieldnotesHandler(SimpleHTTPRequestHandler):
                 if not configuration["enabled"]:
                     self.send_json(503, {"error": configuration["message"]})
                     return
+                launch_mode = query.get("mode", ["edit"])[0]
+                if launch_mode not in {"edit", "view"}:
+                    raise ValueError("Invalid Collabora launch mode.")
                 extension = document.suffix.lower()
                 if extension not in COLLABORA_DOCUMENT_EXTENSIONS:
-                    self.send_json(400, {"error": "Collabora editing is not supported for this file type."})
+                    self.send_json(400, {"error": "Collabora does not support this file type."})
                     return
-                action_url = collabora_edit_action(extension)
+                action_url = collabora_action(extension, launch_mode)
                 file_id = document_id(relative_path)
-                token, expires = create_wopi_token(file_id)
+                token, expires = create_wopi_token(
+                    file_id,
+                    read_only=launch_mode == "view",
+                )
                 wopi_src = f"{WOPI_BASE_URL}/wopi/files/{file_id}"
                 self.send_json(
                     200,
@@ -2693,6 +2770,17 @@ class FieldnotesHandler(SimpleHTTPRequestHandler):
             except (OSError, UnicodeDecodeError):
                 logging.exception("Could not search Markdown notes.")
                 self.send_json(500, {"error": "Could not search Markdown notes."})
+            return
+        if path == "/api/documents/search":
+            query = parse_qs(urlsplit(self.path).query)
+            search_term = query.get("q", [""])[0].strip()
+            try:
+                self.send_json(200, search_documents(search_term))
+            except ValueError as error:
+                self.send_json(400, {"error": str(error)})
+            except OSError:
+                logging.exception("Could not search stored documents.")
+                self.send_json(500, {"error": "Could not search stored documents."})
             return
         if path == "/api/notes/file":
             query = parse_qs(urlsplit(self.path).query)

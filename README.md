@@ -61,7 +61,12 @@ private data is not cached by the service worker.
 - Filter quizzes by class, delete individual quizzes, or delete all quizzes
   assigned to a class.
 - Export a quiz as an individual `.quiz` package. For sharing or backup purposes.
-- Save and resume in-progress quiz attempts.
+- Automatically save quiz answers and question position, and resume
+  in-progress attempts even after navigating away.
+- Browse the Notes and Documents folders by default, or search and preview files
+  from inside an active quiz.
+- View Collabora-supported documents read-only inside a quiz; open the Documents
+  workspace to edit them.
 - Review best results from each quiz card.
 
 ### Overview and customization

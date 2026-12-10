@@ -77,6 +77,20 @@ let editingQuizId = "";
 let editingQuizDraftId = "";
 let quizIndex = 0;
 let quizAnswers = [];
+let quizProgressSaveTimer = null;
+let quizProgressSaveQueue = Promise.resolve();
+let quizStudyTab = "notes";
+let quizStudyQuery = "";
+let quizStudySearchTimer = null;
+let quizStudySearchRequestId = 0;
+let quizStudyBrowseRequestId = 0;
+let quizStudyViewRequestId = 0;
+let quizStudySearchResults = { notes: [], documents: [] };
+let quizStudyDirectoryResults = { notes: [], documents: [] };
+let quizStudyFolders = { notes: "", documents: "" };
+let quizStudySearchError = "";
+let quizStudyViewer = null;
+let quizStudyDocumentPath = "";
 let notesIndex = { folders: [], files: [] };
 let currentNoteFolder = "";
 let activeNotePath = "";
@@ -489,8 +503,12 @@ function sortedAssignments() {
   });
 }
 
-async function setPage(nextPage, openNotePath = "") {
+async function setPage(nextPage, openNotePath = "", saveQuizProgress = true) {
   if (page === "notes" && nextPage !== "notes" && !await saveActiveNote()) return;
+  if (saveQuizProgress && page === "quiz-run" && nextPage !== "quiz-run" && nextPage !== "quiz-results") {
+    if (!await saveActiveQuizProgress()) return;
+    closeQuizStudyPanel();
+  }
   if (page === "documents" && nextPage !== "documents") cancelPendingDocumentOpen();
   if (page === "notes" && nextPage !== "notes" && noteEditor) {
     noteEditor.destroy();
@@ -2670,7 +2688,304 @@ function renderQuizQuestion() {
   const image = renderQuizQuestionImage(activeQuiz, question);
   const percent = Math.round(((quizIndex + 1) / activeQuiz.questions.length) * 100);
   app.innerHTML = `${pageHeading("TAKE A BREATH · YOU’VE GOT THIS", escapeHtml(activeQuiz.title), escapeHtml(activeQuiz.description || "Take your time. You can move back and forth through the questions."))}
-    <section class="quiz-run-card"><div class="quiz-run-top"><span>QUESTION ${quizIndex + 1} OF ${activeQuiz.questions.length}</span><span>${percent}%</span></div><div class="progress-track"><div class="progress-fill" style="width:${percent}%"></div></div><h2 class="question-prompt">${escapeHtml(question.text)}</h2>${image}${body}<div class="quiz-nav"><button class="button button-quiet" data-pause-quiz>Save &amp; exit</button><div class="quiz-nav-steps"><button class="button button-quiet" data-quiz-prev ${quizIndex === 0 ? "disabled" : ""}>← Previous</button><button class="button button-primary" data-quiz-next>${quizIndex === activeQuiz.questions.length - 1 ? "See my results" : "Next question"} <span>→</span></button></div></div></section>`;
+    <section class="quiz-run-card"><div class="quiz-run-top"><span>QUESTION ${quizIndex + 1} OF ${activeQuiz.questions.length}</span><span>${percent}%</span></div><div class="progress-track"><div class="progress-fill" style="width:${percent}%"></div></div>
+      <div class="quiz-study-toolbar"><button class="button button-quiet button-small" type="button" data-open-quiz-study>⌕ Study notes &amp; documents</button><span data-quiz-progress-status role="status">Progress saves automatically.</span></div>
+      <h2 class="question-prompt">${escapeHtml(question.text)}</h2>${image}${body}<div class="quiz-nav"><button class="button button-quiet" data-pause-quiz>Save &amp; exit</button><div class="quiz-nav-steps"><button class="button button-quiet" data-quiz-prev ${quizIndex === 0 ? "disabled" : ""}>← Previous</button><button class="button button-primary" data-quiz-next>${quizIndex === activeQuiz.questions.length - 1 ? "See my results" : "Next question"} <span>→</span></button></div></div>
+      <dialog class="quiz-study-dialog" aria-labelledby="quiz-study-title">
+        <div class="quiz-study-heading"><div class="quiz-study-heading-main"><div class="quiz-study-title-row"><button class="quiz-study-mobile-back" type="button" data-quiz-study-back aria-label="Back to study files">‹ Files</button><h2 id="quiz-study-title">Study references</h2></div><p>Search your saved notes and documents without leaving this quiz.</p></div><button class="notes-collapse-button" type="button" data-close-quiz-study aria-label="Close study references">×</button></div>
+        <label class="sr-only" for="quiz-study-search">Search notes and documents</label>
+        <input id="quiz-study-search" class="quiz-study-search" type="search" maxlength="200" placeholder="Search notes and document names…" value="${escapeHtml(quizStudyQuery)}">
+        <div class="quiz-study-tabs" role="tablist" aria-label="Reference type">
+          <button type="button" role="tab" data-quiz-study-tab="notes" aria-selected="${quizStudyTab === "notes"}">Notes</button>
+          <button type="button" role="tab" data-quiz-study-tab="documents" aria-selected="${quizStudyTab === "documents"}">Documents</button>
+        </div>
+        <div class="quiz-study-body">
+          <section class="quiz-study-browser" aria-label="Study files">
+            <div class="quiz-study-location" data-quiz-study-location></div>
+            <div class="quiz-study-results" data-quiz-study-results role="list"></div>
+          </section>
+          <section class="quiz-study-preview" data-quiz-study-preview aria-live="polite"><div class="quiz-study-empty-preview"><span aria-hidden="true">▤</span><strong>Choose a file to preview</strong><p>Your reference will open here, so you can keep your place in the quiz.</p></div></section>
+        </div>
+      </dialog>
+    </section>`;
+  const dialog = app.querySelector(".quiz-study-dialog");
+  dialog.addEventListener("close", () => {
+    clearQuizStudyViewer();
+    dialog.classList.remove("is-previewing");
+  });
+  dialog.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape") return;
+    event.preventDefault();
+    closeQuizStudyPanel();
+  });
+  renderQuizStudyLocation();
+  renderQuizStudyResults();
+}
+
+function renderQuizStudyResults() {
+  const list = app.querySelector("[data-quiz-study-results]");
+  if (!list) return;
+  const query = quizStudyQuery.trim();
+  if (quizStudySearchError) {
+    list.innerHTML = `<p class="quiz-study-placeholder">${escapeHtml(quizStudySearchError)}</p>`;
+    return;
+  }
+  const browsing = !query;
+  const results = browsing
+    ? quizStudyDirectoryResults[quizStudyTab]
+    : quizStudySearchResults[quizStudyTab];
+  if (!results.length) {
+    const emptyMessage = browsing
+      ? "No files or folders in this directory."
+      : `No ${quizStudyTab} match “${escapeHtml(query)}”.`;
+    list.innerHTML = `<p class="quiz-study-placeholder">${emptyMessage}</p>`;
+    return;
+  }
+  list.innerHTML = results.map((item) => {
+    const isFolder = item.type === "folder";
+    const isNote = item.type === "note" || (query && quizStudyTab === "notes");
+    const label = item.detail || (isNote ? item.path : `${formatBytes(item.size)} · ${item.extension || "file"}`);
+    const matches = query && isNote
+      ? (item.matches || []).map((match) => `<small>Line ${match.line}: ${escapeHtml(match.text)}</small>`).join("")
+      : "";
+    const attributes = isFolder
+      ? `data-quiz-study-folder="${escapeHtml(item.path)}"`
+      : `data-quiz-study-open="${isNote ? "note" : "document"}" data-quiz-study-path="${escapeHtml(item.path)}"`;
+    return `<button class="quiz-study-result ${isFolder ? "is-folder" : ""}" type="button" role="listitem" ${attributes}>
+      <span class="quiz-study-result-icon" aria-hidden="true">${isFolder ? "▰" : isNote ? "▤" : item.extension === ".pdf" ? "▧" : "▤"}</span>
+      <span class="quiz-study-result-copy"><strong>${escapeHtml(item.name)}</strong><small>${escapeHtml(label)}</small>${matches}</span>
+      ${isFolder ? `<span class="quiz-study-result-arrow" aria-hidden="true">›</span>` : ""}
+    </button>`;
+  }).join("");
+}
+
+function renderQuizStudyLocation() {
+  const location = app.querySelector("[data-quiz-study-location]");
+  if (!location) return;
+  const rootName = quizStudyTab === "notes" ? "Notes" : "Documents";
+  const folder = quizStudyFolders[quizStudyTab];
+  if (quizStudyQuery.trim()) {
+    location.innerHTML = `<span class="quiz-study-location-root">⌕</span><span>Search all ${rootName.toLowerCase()}</span>`;
+    return;
+  }
+  const parts = folder ? folder.split("/") : [];
+  const root = parts.length
+    ? `<button type="button" data-quiz-study-folder="">${rootName}</button>`
+    : `<strong>${rootName}</strong>`;
+  const crumbs = parts.map((part, index) => {
+    const path = parts.slice(0, index + 1).join("/");
+    const crumb = index === parts.length - 1
+      ? `<strong aria-current="page">${escapeHtml(part)}</strong>`
+      : `<button type="button" data-quiz-study-folder="${escapeHtml(path)}">${escapeHtml(part)}</button>`;
+    return `<span aria-hidden="true">/</span>${crumb}`;
+  }).join("");
+  const count = quizStudyDirectoryResults[quizStudyTab].length;
+  location.innerHTML = `<nav class="quiz-study-breadcrumbs" aria-label="Current folder">${root}${crumbs}</nav><small>${count} ${count === 1 ? "item" : "items"}</small>`;
+}
+
+async function browseQuizStudyDirectory() {
+  const requestId = ++quizStudyBrowseRequestId;
+  quizStudySearchRequestId += 1;
+  quizStudySearchError = "";
+  quizStudyDirectoryResults[quizStudyTab] = [];
+  const list = app.querySelector("[data-quiz-study-results]");
+  if (list) list.innerHTML = `<p class="quiz-study-placeholder">Loading ${quizStudyTab.toLowerCase()}…</p>`;
+  renderQuizStudyLocation();
+  try {
+    let results;
+    if (quizStudyTab === "notes") {
+      const data = await fetchNotesIndex();
+      const folder = quizStudyFolders.notes;
+      const isImmediateChild = (path) => {
+        if (folder && !path.startsWith(`${folder}/`)) return false;
+        const relative = folder ? path.slice(folder.length + 1) : path;
+        return relative && !relative.includes("/");
+      };
+      results = [
+        ...data.folders.filter(isImmediateChild).map((path) => ({
+          type: "folder",
+          path,
+          name: path.split("/").pop(),
+          detail: "Folder"
+        })),
+        ...data.files.filter((file) => isImmediateChild(file.path)).map((file) => ({
+          type: "note",
+          path: file.path,
+          name: file.name,
+          detail: new Date(file.modified * 1000).toLocaleDateString()
+        }))
+      ];
+      results.sort((left, right) => left.name.localeCompare(right.name, undefined, { sensitivity: "base" }));
+    } else {
+      const folder = quizStudyFolders.documents;
+      const response = await fetch(`/api/documents?path=${encodeURIComponent(folder)}`);
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || `Document request failed with status ${response.status}.`);
+      if (!data || !Array.isArray(data.folders) || !Array.isArray(data.files)) {
+        throw new Error("The server returned documents in an unexpected format.");
+      }
+      if (!data.collabora || typeof data.collabora.enabled !== "boolean") {
+        throw new Error("The server returned invalid Collabora settings.");
+      }
+      documentIndex.collabora = data.collabora;
+      results = [
+        ...data.folders.map((item) => ({
+          type: "folder",
+          path: item.path,
+          name: item.name,
+          detail: `${formatBytes(item.size)} · folder`
+        })),
+        ...data.files.map((item) => ({
+          type: "document",
+          path: item.path,
+          name: item.name,
+          size: item.size,
+          extension: item.extension,
+          canEdit: item.canEdit,
+          detail: `${formatBytes(item.size)} · ${item.extension || "file"}`
+        }))
+      ];
+    }
+    if (requestId !== quizStudyBrowseRequestId || page !== "quiz-run") return;
+    quizStudyDirectoryResults[quizStudyTab] = results;
+    renderQuizStudyLocation();
+    renderQuizStudyResults();
+  } catch (error) {
+    if (requestId !== quizStudyBrowseRequestId) return;
+    console.error(`Could not browse quiz ${quizStudyTab}.`, error);
+    quizStudySearchError = error.message;
+    renderQuizStudyLocation();
+    renderQuizStudyResults();
+  }
+}
+
+function clearQuizStudyViewer() {
+  if (quizStudyViewer) {
+    quizStudyViewer.destroy();
+    quizStudyViewer = null;
+  }
+  quizStudyDocumentPath = "";
+}
+
+function closeQuizStudyPanel() {
+  const dialog = app.querySelector(".quiz-study-dialog");
+  dialog?.classList.remove("is-previewing");
+  if (dialog?.open) dialog.close();
+  clearQuizStudyViewer();
+}
+
+function setQuizStudyPreviewMode(isPreviewing) {
+  app.querySelector(".quiz-study-dialog")?.classList.toggle("is-previewing", isPreviewing);
+}
+
+async function searchQuizStudyReferences() {
+  const query = quizStudyQuery.trim();
+  quizStudyBrowseRequestId += 1;
+  quizStudySearchRequestId += 1;
+  const requestId = quizStudySearchRequestId;
+  quizStudySearchError = "";
+  if (!query) {
+    quizStudySearchResults[quizStudyTab] = [];
+    renderQuizStudyResults();
+    return;
+  }
+  const list = app.querySelector("[data-quiz-study-results]");
+  if (list) list.innerHTML = `<p class="quiz-study-placeholder">Searching…</p>`;
+  try {
+    const endpoint = quizStudyTab === "notes" ? "/api/notes/search" : "/api/documents/search";
+    const params = new URLSearchParams({ q: query });
+    if (quizStudyTab === "notes") params.set("folder", "");
+    const response = await fetch(`${endpoint}?${params}`);
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || `Search failed with status ${response.status}.`);
+    if (requestId !== quizStudySearchRequestId || page !== "quiz-run") return;
+    const results = data.results;
+    if (!Array.isArray(results)) throw new Error("The server returned invalid search results.");
+    if (quizStudyTab === "documents") {
+      if (!data.collabora || typeof data.collabora.enabled !== "boolean") {
+        throw new Error("The server returned invalid Collabora settings.");
+      }
+      documentIndex.collabora = data.collabora;
+    }
+    quizStudySearchResults[quizStudyTab] = results;
+    renderQuizStudyResults();
+  } catch (error) {
+    if (requestId !== quizStudySearchRequestId) return;
+    console.error(`Could not search quiz ${quizStudyTab}.`, error);
+    quizStudySearchError = error.message;
+    renderQuizStudyResults();
+  }
+}
+
+async function openQuizStudyReference(type, path) {
+  const preview = app.querySelector("[data-quiz-study-preview]");
+  if (!preview) return;
+  setQuizStudyPreviewMode(true);
+  const requestId = ++quizStudyViewRequestId;
+  clearQuizStudyViewer();
+  preview.innerHTML = `<p class="quiz-study-placeholder">Loading reference…</p>`;
+  try {
+    if (type === "note" || (type === "document" && path.toLowerCase().endsWith(".md"))) {
+      const endpoint = type === "note" ? "/api/notes/file" : "/api/documents/markdown";
+      const response = await fetch(`${endpoint}?path=${encodeURIComponent(path)}`);
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || `Reference request failed with status ${response.status}.`);
+      if (requestId !== quizStudyViewRequestId || page !== "quiz-run") return;
+      preview.innerHTML = `<div class="quiz-study-markdown"></div>`;
+      quizStudyViewer = window.createNotesViewer(preview.querySelector(".quiz-study-markdown"), data.content);
+      return;
+    }
+
+    if (type === "document" && path.toLowerCase().endsWith(".pdf")) {
+      if (requestId !== quizStudyViewRequestId) return;
+      preview.innerHTML = `<iframe class="quiz-study-document-frame" title="PDF preview: ${escapeHtml(path)}" src="/api/documents/content?path=${encodeURIComponent(path)}"></iframe>`;
+      return;
+    }
+
+    if (type === "document") {
+      const file = [...quizStudyDirectoryResults.documents, ...quizStudySearchResults.documents]
+        .find((item) => item.path === path);
+      if (!file?.canEdit || !documentIndex.collabora?.enabled) {
+        preview.innerHTML = `<div class="quiz-study-placeholder"><p>This document can’t be previewed here.</p><a class="text-button" href="/api/documents/download?path=${encodeURIComponent(path)}" download>Download document</a></div>`;
+        return;
+      }
+      const params = new URLSearchParams({ path, mode: "view" });
+      const response = await fetch(`/api/documents/editor?${params}`);
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || `Collabora request failed with status ${response.status}.`);
+      if (requestId !== quizStudyViewRequestId || page !== "quiz-run") return;
+      const frameName = `quiz-study-document-${Date.now()}`;
+      preview.innerHTML = `<iframe class="quiz-study-document-frame" name="${frameName}" title="Viewing ${escapeHtml(path)} in Collabora"></iframe>`;
+      const frame = preview.querySelector("iframe");
+      const actionUrl = new URL(data.actionUrl);
+      actionUrl.searchParams.set("WOPISrc", data.wopiSrc);
+      const form = document.createElement("form");
+      form.method = "post";
+      form.action = actionUrl.toString();
+      form.target = frame.name;
+      form.hidden = true;
+      for (const [name, value] of Object.entries({
+        access_token: data.accessToken,
+        access_token_ttl: String(data.accessTokenTtl),
+      })) {
+        const input = document.createElement("input");
+        input.type = "hidden";
+        input.name = name;
+        input.value = value;
+        form.append(input);
+      }
+      frame.addEventListener("load", () => form.remove(), { once: true });
+      document.body.append(form);
+      form.submit();
+      quizStudyDocumentPath = path;
+      return;
+    }
+    throw new Error("This reference type can’t be previewed.");
+  } catch (error) {
+    if (requestId !== quizStudyViewRequestId) return;
+    console.error("Could not open quiz study reference.", error);
+    preview.innerHTML = `<p class="quiz-study-placeholder" role="alert">${escapeHtml(error.message)}</p>`;
+  }
 }
 
 function normalizeAnswer(value) {
@@ -2897,6 +3212,7 @@ async function startQuiz(quizId) {
   activeQuizOptionOrders = createQuizOptionOrders(activeQuiz);
   quizAnswers = activeQuiz.questions.map(() => ({ value: "", manualCorrect: null }));
   setPage("quiz-run");
+  await saveActiveQuizProgress();
 }
 
 function shuffleOptions(options) {
@@ -2956,10 +3272,13 @@ async function resumeQuiz(quizId) {
   setPage("quiz-run");
 }
 
-async function pauseQuiz() {
-  if (!activeQuiz) return;
+async function saveActiveQuizProgress() {
+  if (!activeQuiz || page !== "quiz-run" || !quizAnswers.length) return true;
+  clearTimeout(quizProgressSaveTimer);
+  quizProgressSaveTimer = null;
   collectCurrentAnswer();
-  const saved = await writePausedQuizProgress(activeQuiz.id, {
+  const quizId = activeQuiz.id;
+  const progress = {
     fingerprint: quizFingerprint(activeQuiz),
     index: quizIndex,
     answers: quizAnswers.map((answer) => ({
@@ -2968,9 +3287,35 @@ async function pauseQuiz() {
     })),
     optionOrders: activeQuizOptionOrders,
     savedAt: new Date().toISOString()
-  });
+  };
+  quizProgressSaveQueue = quizProgressSaveQueue.then(
+    () => writePausedQuizProgress(quizId, progress),
+    () => writePausedQuizProgress(quizId, progress)
+  );
+  const saved = await quizProgressSaveQueue;
+  const status = app.querySelector("[data-quiz-progress-status]");
+  if (status && activeQuiz?.id === quizId) {
+    status.textContent = saved ? "Progress saved automatically." : "Progress could not be saved.";
+    status.dataset.error = String(!saved);
+  }
+  return saved;
+}
+
+function scheduleQuizProgressSave() {
+  if (!activeQuiz || page !== "quiz-run") return;
+  collectCurrentAnswer();
+  clearTimeout(quizProgressSaveTimer);
+  quizProgressSaveTimer = setTimeout(() => {
+    quizProgressSaveTimer = null;
+    void saveActiveQuizProgress();
+  }, 350);
+}
+
+async function pauseQuiz() {
+  if (!activeQuiz) return;
+  const saved = await saveActiveQuizProgress();
   if (!saved) return;
-  setPage("quizzes");
+  await setPage("quizzes", "", false);
   showToast("Quiz progress saved. You can resume it from Quiz Lab.");
 }
 
@@ -3013,6 +3358,54 @@ document.addEventListener("click", async (event) => {
   const target = event.target.closest("button, a, [data-close-dialog]");
   if (!target) return;
   if (!target.hasAttribute("data-open-document")) cancelPendingDocumentOpen();
+  if (target.hasAttribute("data-close-quiz-study")) {
+    closeQuizStudyPanel();
+    return;
+  }
+  if (target.hasAttribute("data-open-quiz-study")) {
+    if (!await saveActiveQuizProgress()) return;
+    const dialog = app.querySelector(".quiz-study-dialog");
+    setQuizStudyPreviewMode(false);
+    dialog?.showModal();
+    app.querySelector("#quiz-study-search")?.focus();
+    if (quizStudyQuery.trim()) void searchQuizStudyReferences();
+    else void browseQuizStudyDirectory();
+    return;
+  }
+  if (target.hasAttribute("data-quiz-study-back")) {
+    setQuizStudyPreviewMode(false);
+    app.querySelector(".quiz-study-results [data-quiz-study-open]")?.focus();
+    return;
+  }
+  if (target.dataset.quizStudyTab) {
+    if (!["notes", "documents"].includes(target.dataset.quizStudyTab)) return;
+    setQuizStudyPreviewMode(false);
+    quizStudyTab = target.dataset.quizStudyTab;
+    quizStudySearchResults[quizStudyTab] = [];
+    app.querySelectorAll("[data-quiz-study-tab]").forEach((tab) => {
+      tab.setAttribute("aria-selected", String(tab.dataset.quizStudyTab === quizStudyTab));
+    });
+    quizStudySearchError = "";
+    renderQuizStudyResults();
+    if (quizStudyQuery.trim()) void searchQuizStudyReferences();
+    else void browseQuizStudyDirectory();
+    return;
+  }
+  if (target.hasAttribute("data-quiz-study-folder")) {
+    setQuizStudyPreviewMode(false);
+    const folder = target.dataset.quizStudyFolder || "";
+    quizStudyFolders[quizStudyTab] = folder;
+    quizStudyQuery = "";
+    quizStudySearchError = "";
+    app.querySelector("#quiz-study-search").value = "";
+    quizStudyDirectoryResults[quizStudyTab] = [];
+    void browseQuizStudyDirectory();
+    return;
+  }
+  if (target.dataset.quizStudyOpen) {
+    await openQuizStudyReference(target.dataset.quizStudyOpen, target.dataset.quizStudyPath);
+    return;
+  }
   if (target.id === "mobile-nav-toggle") {
     setMobileNavOpen(target.getAttribute("aria-expanded") !== "true");
     return;
@@ -3426,14 +3819,19 @@ document.addEventListener("click", async (event) => {
   }
   if (target.hasAttribute("data-quiz-prev") && quizIndex > 0) {
     collectCurrentAnswer();
+    if (!await saveActiveQuizProgress()) return;
     quizIndex -= 1;
     renderQuizQuestion();
+    await saveActiveQuizProgress();
+    return;
   }
   if (target.hasAttribute("data-quiz-next")) {
     collectCurrentAnswer();
+    if (!await saveActiveQuizProgress()) return;
     if (quizIndex < activeQuiz.questions.length - 1) {
       quizIndex += 1;
       renderQuizQuestion();
+      await saveActiveQuizProgress();
     } else {
       if (!await clearPausedQuizProgress(activeQuiz.id)) return;
       setPage("quiz-results");
@@ -3485,6 +3883,31 @@ document.addEventListener("submit", async (event) => {
 });
 
 document.addEventListener("input", (event) => {
+  if (page === "quiz-run" && event.target.matches('[name="answer"]')) {
+    scheduleQuizProgressSave();
+    return;
+  }
+  if (page === "quiz-run" && event.target.matches("#quiz-study-search")) {
+    quizStudyQuery = event.target.value;
+    setQuizStudyPreviewMode(false);
+    quizStudySearchRequestId += 1;
+    quizStudySearchError = "";
+    quizStudySearchResults[quizStudyTab] = [];
+    clearTimeout(quizStudySearchTimer);
+    const list = app.querySelector("[data-quiz-study-results]");
+    if (list) {
+      list.innerHTML = quizStudyQuery.trim()
+        ? `<p class="quiz-study-placeholder">Searching…</p>`
+        : `<p class="quiz-study-placeholder">Loading ${quizStudyTab.toLowerCase()}…</p>`;
+    }
+    renderQuizStudyLocation();
+    if (quizStudyQuery.trim()) {
+      quizStudySearchTimer = setTimeout(() => void searchQuizStudyReferences(), 250);
+    } else {
+      void browseQuizStudyDirectory();
+    }
+    return;
+  }
   if (event.target.id !== "notes-search") return;
   noteSearchQuery = event.target.value;
   noteSearchRequestId += 1;
@@ -3578,6 +4001,10 @@ document.querySelector("#assignment-form").addEventListener("submit", async (eve
 });
 
 document.addEventListener("change", async (event) => {
+  if (page === "quiz-run" && event.target.matches('[name="answer"]')) {
+    scheduleQuizProgressSave();
+    return;
+  }
   if (event.target.matches("#document-upload-input")) {
     await uploadDocuments(event.target.files || []);
     return;
