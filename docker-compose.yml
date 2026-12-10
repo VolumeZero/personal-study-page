@@ -1,0 +1,11 @@
+services:
+  study:
+    image: gavin1593/fieldnotes:latest
+    pull_policy: always
+    ports:
+      - "8080:8000"
+    volumes:
+      - ./data:/data
+      - ${NOTES_DIR:-./notes}:/notes
+      - ${DOCUMENTS_DIR:-./documents}:/documents
+    restart: unless-stopped
