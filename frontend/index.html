@@ -14,9 +14,9 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/styles.css?v=54">
+    <link rel="stylesheet" href="/styles.css?v=55">
     <script src="/notes-editor.bundle.js?v=4" defer></script>
-    <script src="/app.js?v=62" defer></script>
+    <script src="/app.js?v=64" defer></script>
   </head>
   <body>
     <div class="app-shell">
@@ -35,7 +35,13 @@
           <button class="nav-link" data-view="quizzes"><span class="nav-icon">⌁</span>Quiz lab</button>
           <button class="nav-link" data-view="notes"><span class="nav-icon">▤</span>Notes</button>
           <button class="nav-link" data-view="documents"><span class="nav-icon">▧</span>Documents</button>
-          <button class="nav-link" data-view="converter"><span class="nav-icon">⇄</span>File converter</button>
+          <details class="nav-group" open>
+            <summary class="nav-link nav-group-toggle"><span class="nav-icon">⌘</span>Tools<span class="nav-group-chevron">⌄</span></summary>
+            <div class="nav-submenu">
+              <button class="nav-link nav-link-sub" data-view="subnet-calculator"><span class="nav-icon">⊞</span>Subnet calculator</button>
+              <button class="nav-link nav-link-sub" data-view="converter"><span class="nav-icon">⇄</span>File converter</button>
+            </div>
+          </details>
           <button class="nav-link" data-view="settings"><span class="nav-icon">⚙</span>Settings</button>
         </nav>
         <div class="sidebar-bottom">

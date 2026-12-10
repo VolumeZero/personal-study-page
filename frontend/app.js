@@ -38,7 +38,7 @@ const DEFAULT_DASHBOARD_LAYOUT = {
 const MAX_PINNED_NOTES = 20;
 const app = document.querySelector("#app");
 const toast = document.querySelector("#toast");
-const titles = { dashboard: "Overview", classes: "My classes", assignments: "Assignments", calendar: "Calendar", quizzes: "Quiz lab", notes: "Notes", documents: "Documents", converter: "File converter", settings: "Settings", "quiz-run": "Quiz lab", "quiz-results": "Quiz results" };
+const titles = { dashboard: "Overview", classes: "My classes", assignments: "Assignments", calendar: "Calendar", quizzes: "Quiz lab", notes: "Notes", documents: "Documents", converter: "File converter", "subnet-calculator": "Subnet calculator", settings: "Settings", "quiz-run": "Quiz lab", "quiz-results": "Quiz results" };
 const MAX_DOCX_FILE_SIZE = 25 * 1024 * 1024;
 const MAX_IMAGE_PDF_FILE_COUNT = 20;
 const MAX_IMAGE_PDF_FILE_SIZE = 20 * 1024 * 1024;
@@ -74,6 +74,7 @@ let collapsedQuizClassGroups = new Set();
 let activeQuiz = null;
 let activeQuizOptionOrders = [];
 let viewingBestResult = false;
+let quizReviewMode = false;
 let editingQuizId = "";
 let editingQuizDraftId = "";
 let quizIndex = 0;
@@ -522,6 +523,7 @@ async function setPage(nextPage, openNotePath = "", saveQuizProgress = true) {
   }
   closeMobileNav();
   page = nextPage;
+  if (page === "subnet-calculator" || page === "converter") document.querySelector(".nav-group")?.setAttribute("open", "");
   app.classList.toggle("notes-page-wide", page === "notes");
   app.classList.toggle("documents-page-wide", page === "documents");
   document.querySelectorAll(".nav-link").forEach((button) => {
@@ -543,6 +545,7 @@ function render() {
   else if (page === "notes") void renderNotes();
   else if (page === "documents") void renderDocuments();
   else if (page === "converter") renderFileConverter();
+  else if (page === "subnet-calculator") renderSubnetCalculator();
   else if (page === "settings") renderSettings();
   else if (page === "quiz-run") renderQuizQuestion();
   else if (page === "quiz-results") renderQuizResults();
@@ -2561,6 +2564,76 @@ function renderFileConverter() {
     </section>`;
 }
 
+function ipv4Text(address) {
+  return [24n, 16n, 8n, 0n].map((shift) => Number((address >> shift) & 255n)).join(".");
+}
+
+function calculateSubnet(cidr) {
+  const [addressText, prefixText, ...extra] = cidr.trim().split("/");
+  const octets = addressText.split(".");
+  if (extra.length || octets.length !== 4 || octets.some((octet) => !/^\d{1,3}$/.test(octet) || Number(octet) > 255)) {
+    throw new Error("Enter a valid IPv4 address and prefix, such as 192.168.10.0/24.");
+  }
+  if (!/^\d{1,2}$/.test(prefixText ?? "") || Number(prefixText) > 32) {
+    throw new Error("The prefix must be a number from 0 to 32.");
+  }
+
+  const prefix = Number(prefixText);
+  const address = octets.reduce((value, octet) => (value << 8n) | BigInt(octet), 0n);
+  const mask = prefix === 0 ? 0n : (0xffffffffn << BigInt(32 - prefix)) & 0xffffffffn;
+  const network = address & mask;
+  const addressCount = 1n << BigInt(32 - prefix);
+  const broadcast = network + addressCount - 1n;
+  const firstUsable = prefix <= 30 ? network + 1n : network;
+  const lastUsable = prefix <= 30 ? broadcast - 1n : broadcast;
+  const usableCount = prefix <= 30 ? addressCount - 2n : addressCount;
+
+  return {
+    network: `${ipv4Text(network)}/${prefix}`,
+    mask: ipv4Text(mask),
+    wildcard: ipv4Text(0xffffffffn ^ mask),
+    firstUsable: ipv4Text(firstUsable),
+    lastUsable: ipv4Text(lastUsable),
+    broadcast: prefix >= 31 ? "Not applicable" : ipv4Text(broadcast),
+    addressCount: addressCount.toString(),
+    usableCount: usableCount.toString(),
+    rangeNote: prefix === 31 ? "Both addresses are usable on a point-to-point /31 subnet." : prefix === 32 ? "A /32 identifies one host address." : ""
+  };
+}
+
+function renderSubnetCalculator() {
+  app.innerHTML = `${pageHeading("NETWORKING TOOL", "Subnet calculator.", "Enter an IPv4 address in CIDR notation to calculate its network, host range, and broadcast details.")}
+    <section class="section-card subnet-calculator-card">
+      <form class="subnet-calculator-form" data-subnet-calculator-form>
+        <label for="subnet-cidr">IPv4 address / prefix</label>
+        <div class="subnet-calculator-input-row">
+          <input id="subnet-cidr" name="cidr" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" placeholder="192.168.10.0/24" aria-describedby="subnet-calculator-help subnet-calculator-error">
+          <button class="button button-primary" type="submit">Calculate</button>
+        </div>
+        <p id="subnet-calculator-help" class="file-converter-help">Use CIDR notation, for example 192.168.10.25/24. Prefixes from /0 to /32 are supported.</p>
+        <p id="subnet-calculator-error" class="subnet-calculator-error" role="alert"></p>
+      </form>
+      <div class="subnet-calculator-results" data-subnet-calculator-results aria-live="polite">
+        <p class="subnet-calculator-empty">Subnet details will appear here after you calculate a network.</p>
+      </div>
+    </section>`;
+}
+
+function renderSubnetResults(results) {
+  const rangeNote = results.rangeNote ? `<p class="subnet-calculator-note">${results.rangeNote}</p>` : "";
+  app.querySelector("[data-subnet-calculator-results]").innerHTML = `
+    <dl class="subnet-results-grid">
+      <div><dt>Network address</dt><dd>${escapeHtml(results.network)}</dd></div>
+      <div><dt>Subnet mask</dt><dd>${escapeHtml(results.mask)}</dd></div>
+      <div><dt>Wildcard mask</dt><dd>${escapeHtml(results.wildcard)}</dd></div>
+      <div><dt>First usable address</dt><dd>${escapeHtml(results.firstUsable)}</dd></div>
+      <div><dt>Last usable address</dt><dd>${escapeHtml(results.lastUsable)}</dd></div>
+      <div><dt>Broadcast address</dt><dd>${escapeHtml(results.broadcast)}</dd></div>
+      <div><dt>Total addresses</dt><dd>${escapeHtml(results.addressCount)}</dd></div>
+      <div><dt>Usable host addresses</dt><dd>${escapeHtml(results.usableCount)}</dd></div>
+    </dl>${rangeNote}`;
+}
+
 function isSupportedImageFile(file) {
   const extension = file.name.toLowerCase().slice(file.name.lastIndexOf("."));
   return IMAGE_PDF_EXTENSIONS.has(extension);
@@ -2808,10 +2881,10 @@ function renderQuizQuestion() {
     : `<textarea class="answer-input" name="answer" placeholder="Write what you remember…">${escapeHtml(value)}</textarea>`;
   const image = renderQuizQuestionImage(activeQuiz, question);
   const percent = Math.round(((quizIndex + 1) / activeQuiz.questions.length) * 100);
-  app.innerHTML = `${pageHeading("TAKE A BREATH · YOU’VE GOT THIS", escapeHtml(activeQuiz.title), escapeHtml(activeQuiz.description || "Take your time. You can move back and forth through the questions."))}
+  app.innerHTML = `${pageHeading(quizReviewMode ? "A LITTLE MORE PRACTICE" : "TAKE A BREATH · YOU’VE GOT THIS", escapeHtml(activeQuiz.title), escapeHtml(activeQuiz.description || "Take your time. You can move back and forth through the questions."))}
     <section class="quiz-run-card"><div class="quiz-run-top"><span>QUESTION ${quizIndex + 1} OF ${activeQuiz.questions.length}</span><span>${percent}%</span></div><div class="progress-track"><div class="progress-fill" style="width:${percent}%"></div></div>
-      <div class="quiz-study-toolbar"><button class="button button-quiet button-small" type="button" data-open-quiz-study>⌕ Study notes &amp; documents</button><span data-quiz-progress-status role="status">Progress saves automatically.</span></div>
-      <h2 class="question-prompt">${escapeHtml(question.text)}</h2>${image}${body}<div class="quiz-nav"><button class="button button-quiet" data-pause-quiz>Save &amp; exit</button><div class="quiz-nav-steps"><button class="button button-quiet" data-quiz-prev ${quizIndex === 0 ? "disabled" : ""}>← Previous</button><button class="button button-primary" data-quiz-next>${quizIndex === activeQuiz.questions.length - 1 ? "See my results" : "Next question"} <span>→</span></button></div></div>
+      <div class="quiz-study-toolbar"><button class="button button-quiet button-small" type="button" data-open-quiz-study>⌕ Study notes &amp; documents</button><span data-quiz-progress-status role="status">${quizReviewMode ? "Temporary review round." : "Progress saves automatically."}</span></div>
+      <h2 class="question-prompt">${escapeHtml(question.text)}</h2>${image}${body}<div class="quiz-nav"><button class="button button-quiet" data-pause-quiz>${quizReviewMode ? "End review" : "Save &amp; exit"}</button><div class="quiz-nav-steps"><button class="button button-quiet" data-quiz-prev ${quizIndex === 0 ? "disabled" : ""}>← Previous</button><button class="button button-primary" data-quiz-next>${quizIndex === activeQuiz.questions.length - 1 ? "See my results" : "Next question"} <span>→</span></button></div></div>
       <dialog class="quiz-study-dialog" aria-labelledby="quiz-study-title">
         <div class="quiz-study-heading"><div class="quiz-study-heading-main"><div class="quiz-study-title-row"><button class="quiz-study-mobile-back" type="button" data-quiz-study-back aria-label="Back to study files">‹ Files</button><h2 id="quiz-study-title">Study references</h2></div><p>Search your saved notes and documents without leaving this quiz.</p></div><button class="notes-collapse-button" type="button" data-close-quiz-study aria-label="Close study references">×</button></div>
         <label class="sr-only" for="quiz-study-search">Search notes and documents</label>
@@ -3146,6 +3219,7 @@ function scoreSummary() {
 }
 
 async function saveBestQuizResult() {
+  if (quizReviewMode) return false;
   const score = scoreSummary();
   const existing = workspace.bestQuizResults[activeQuiz.id];
   const isBetter = !existing
@@ -3177,7 +3251,40 @@ function viewBestQuizResult(quizId) {
   activeQuiz = quiz;
   quizAnswers = result.answers.map((answer) => ({ ...answer }));
   viewingBestResult = true;
+  quizReviewMode = false;
   setPage("quiz-results");
+}
+
+function missedQuizQuestionIndices(quiz, answers) {
+  return quiz.questions.flatMap((question, index) => {
+    const response = answers[index];
+    const needsReview = question.manualReview
+      ? response?.manualCorrect !== true
+      : !isCorrect(question, response?.value);
+    return needsReview ? [index] : [];
+  });
+}
+
+function startMissedQuestionReview() {
+  const answers = viewingBestResult ? workspace.bestQuizResults[activeQuiz.id]?.answers ?? quizAnswers : quizAnswers;
+  const missedQuestions = missedQuizQuestionIndices(activeQuiz, answers).map((index) => activeQuiz.questions[index]);
+  if (!missedQuestions.length) {
+    showToast("There are no missed questions to review.");
+    return;
+  }
+  activeQuiz = {
+    ...activeQuiz,
+    id: `${activeQuiz.id}-review-${Date.now()}`,
+    title: `${activeQuiz.title} · Missed questions`,
+    description: "Practice the questions that need another look.",
+    questions: missedQuestions
+  };
+  viewingBestResult = false;
+  quizReviewMode = true;
+  quizIndex = 0;
+  activeQuizOptionOrders = createQuizOptionOrders(activeQuiz);
+  quizAnswers = activeQuiz.questions.map(() => ({ value: "", manualCorrect: null }));
+  setPage("quiz-run");
 }
 
 function renderQuizResults() {
@@ -3197,14 +3304,21 @@ function renderQuizResults() {
   }).join("");
   const scoreText = score.waiting ? `${score.correct} correct so far · ${score.waiting} need self-review` : `${score.correct} of ${score.total} correct`;
   const resultDate = bestResult ? new Date(bestResult.completedAt).toLocaleString() : "";
-  const heading = viewingBestResult ? "Your best result." : "Your results.";
+  const heading = viewingBestResult ? "Your best result." : quizReviewMode ? "Review round results." : "Your results.";
   const description = viewingBestResult
     ? `Best saved result${resultDate ? ` · completed ${escapeHtml(resultDate)}` : ""}.`
-    : "Review what you know and use the tricky bits to guide your next study session.";
+    : quizReviewMode
+      ? "This review round is temporary and won’t replace your saved best result."
+      : "Review what you know and use the tricky bits to guide your next study session.";
+  const missedCount = missedQuizQuestionIndices(activeQuiz, resultAnswers).length;
+  const missedButton = missedCount
+    ? `<button class="button button-quiet" data-review-missed>Review missed questions (${missedCount})</button>`
+    : "";
+  const practiceLabel = quizReviewMode ? "Try this set again" : "Practice again";
   app.innerHTML = `${pageHeading("NICE WORK SHOWING UP", heading, description, `<button class="button button-quiet" data-view="quizzes">Back to quiz lab</button>`)}
     <section class="result-summary"><h2>${scoreText}</h2><p>${score.graded} of ${score.total} questions graded. Take a moment with the self-review questions below.</p></section>
     <section class="section-card">${resultRows}</section>
-    <div style="margin-top:16px"><button class="button button-primary" data-restart-quiz>Practice again <span>↗</span></button></div>`;
+    <div class="quiz-result-actions">${missedButton}<button class="button button-primary" data-restart-quiz>${practiceLabel} <span>↗</span></button></div>`;
 }
 
 function openClassDialog(item) {
@@ -3346,6 +3460,7 @@ async function startQuiz(quizId) {
   }
   if (!await clearPausedQuizProgress(quizId)) return;
   viewingBestResult = false;
+  quizReviewMode = false;
   quizIndex = 0;
   activeQuizOptionOrders = createQuizOptionOrders(activeQuiz);
   quizAnswers = activeQuiz.questions.map(() => ({ value: "", manualCorrect: null }));
@@ -3399,6 +3514,7 @@ async function resumeQuiz(quizId) {
   }
   activeQuiz = quiz;
   viewingBestResult = false;
+  quizReviewMode = false;
   activeQuizOptionOrders = isValidQuizOptionOrders(quiz, progress.optionOrders)
     ? progress.optionOrders
     : createQuizOptionOrders(quiz);
@@ -3415,6 +3531,7 @@ async function saveActiveQuizProgress() {
   clearTimeout(quizProgressSaveTimer);
   quizProgressSaveTimer = null;
   collectCurrentAnswer();
+  if (quizReviewMode) return true;
   const quizId = activeQuiz.id;
   const progress = {
     fingerprint: quizFingerprint(activeQuiz),
@@ -3451,6 +3568,11 @@ function scheduleQuizProgressSave() {
 
 async function pauseQuiz() {
   if (!activeQuiz) return;
+  if (quizReviewMode) {
+    collectCurrentAnswer();
+    setPage("quiz-results");
+    return;
+  }
   const saved = await saveActiveQuizProgress();
   if (!saved) return;
   await setPage("quizzes", "", false);
@@ -3982,21 +4104,47 @@ document.addEventListener("click", async (event) => {
       renderQuizQuestion();
       await saveActiveQuizProgress();
     } else {
-      if (!await clearPausedQuizProgress(activeQuiz.id)) return;
+      if (!quizReviewMode && !await clearPausedQuizProgress(activeQuiz.id)) return;
+      const completedReview = quizReviewMode;
       setPage("quiz-results");
-      await saveBestQuizResult();
+      if (!completedReview) await saveBestQuizResult();
       renderQuizResults();
     }
   }
   if (target.dataset.manualGrade !== undefined) {
     quizAnswers[Number(target.dataset.manualGrade)].manualCorrect = target.dataset.grade === "true";
-    await saveBestQuizResult();
+    if (!quizReviewMode) await saveBestQuizResult();
     renderQuizResults();
   }
-  if (target.hasAttribute("data-restart-quiz")) await startQuiz(activeQuiz.id);
+  if (target.hasAttribute("data-review-missed")) startMissedQuestionReview();
+  if (target.hasAttribute("data-restart-quiz")) {
+    if (quizReviewMode) {
+      viewingBestResult = false;
+      quizIndex = 0;
+      activeQuizOptionOrders = createQuizOptionOrders(activeQuiz);
+      quizAnswers = activeQuiz.questions.map(() => ({ value: "", manualCorrect: null }));
+      setPage("quiz-run");
+    } else {
+      await startQuiz(activeQuiz.id);
+    }
+  }
 });
 
 document.addEventListener("submit", async (event) => {
+  if (event.target.matches("[data-subnet-calculator-form]")) {
+    event.preventDefault();
+    const form = event.target;
+    const error = form.querySelector("#subnet-calculator-error");
+    try {
+      const results = calculateSubnet(form.elements.cidr.value);
+      error.textContent = "";
+      renderSubnetResults(results);
+    } catch (validationError) {
+      error.textContent = validationError.message;
+      app.querySelector("[data-subnet-calculator-results]").innerHTML = `<p class="subnet-calculator-empty">Correct the address or prefix to see subnet details.</p>`;
+    }
+    return;
+  }
   if (event.target.matches("#collabora-settings-form")) {
     event.preventDefault();
     await saveCollaboraSettings(event.target);
