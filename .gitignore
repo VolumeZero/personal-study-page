@@ -1,5 +1,7 @@
 /data/
 /notes/
+/documents/
+.env
 /node_modules/
 __pycache__/
 /frontend/notes-editor.bundle.js

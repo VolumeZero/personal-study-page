@@ -96,6 +96,19 @@ private data is not cached by the service worker.
 - Delete notes or folders from the file browser. Deleting a folder permanently
   deletes everything inside it after confirmation.
 
+### Documents
+
+- Store documents in a separate, mountable document library.
+- Upload files up to 100 MB each by selecting or dragging them into the library,
+  create folders, download files, and delete files or folders.
+- Open the linked Notes folder to edit saved Markdown notes in the Notes workspace.
+- See the total size of the document library and the free space on its volume.
+- Preview Markdown files with the existing Markdown renderer and PDFs in the
+  browser.
+- Optionally edit supported office formats in an existing Collabora Online
+  server. Without Collabora configuration, the library and file operations
+  remain available; office files can still be downloaded.
+
 ### File converter
 
 - Convert DOCX documents to PDF.
@@ -169,6 +182,49 @@ bind-mounted into the container at `/notes`.
   and is writable by the container before running
   `docker compose up -d --build`.
 - Use the NAS's normal snapshot or redundancy features to back up notes.
+
+### Document library
+
+Documents are stored under the host folder `./documents/`, bind-mounted into
+the container at `/documents`.
+
+- Set `DOCUMENTS_DIR` in `.env` to use another host folder or mounted NAS share.
+- Ensure the host folder exists and is writable by the container.
+- Back up documents using the host filesystem or NAS's normal backup features.
+
+#### Optional Collabora Online editing
+
+Configure Collabora in **Settings → Collabora Online**:
+
+- The Collabora server URL must be reachable from the user's browser.
+- The WOPI base URL must be reachable from the Collabora server. If both
+  services share a Docker network, an internal service URL can be used.
+- Enter the same unique, random WOPI secret (at least 32 characters) in
+  Fieldnotes and Collabora. Fieldnotes does not reveal the saved secret again;
+  leave the field blank to keep it, or use the checkbox to clear it.
+- Save the settings, then use **Test connection** to check Collabora discovery,
+  its advertised version, and DOCX edit support. This test runs from Fieldnotes;
+  it cannot confirm that Collabora can reach the WOPI base URL.
+- Single-click an office file to preview it; double-click a supported office
+  file to open it directly in Collabora. Opening a supported document shows
+  whether Collabora is ready. If its configuration or launch fails, the
+  document pane shows a notice with a shortcut to Settings and a retry option.
+- Configure Collabora to allow the Fieldnotes host as a WOPI host. Use HTTPS
+  for services communicating across hosts or networks.
+
+Settings are stored in the SQLite database under `/data`, so they persist
+across container restarts. The current Compose file does not pass
+`COLLABORA_URL`, `WOPI_BASE_URL`, or `WOPI_SECRET`; do not add them to `.env`.
+When upgrading an older Compose setup, its existing environment mappings can
+seed database settings that do not exist yet. Verify the values in Settings
+before removing those legacy mappings. Fieldnotes WOPI access tokens expire
+after 10 hours, avoiding an immediate expiry warning while retaining a finite
+token lifetime. Only supported office file types show the Collabora editor
+option.
+
+The app has no sign-in and stores the WOPI secret in its SQLite database. Keep
+Fieldnotes and Collabora on a trusted private network, protect the `/data`
+volume, and do not expose the app publicly.
 
 ## Security
 

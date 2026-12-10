@@ -99,3 +99,9 @@ window.createNotesEditor = (element, initialValue, onChange, onImagePaste) => {
     onUpdate: ({ editor }) => onChange(editor.getMarkdown())
   });
 };
+
+window.createNotesViewer = (element, initialValue) => {
+  const viewer = window.createNotesEditor(element, initialValue, () => {}, () => {});
+  viewer.setEditable(false);
+  return viewer;
+};

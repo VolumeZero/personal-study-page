@@ -1,10 +1,10 @@
-const CACHE_NAME = "fieldnotes-shell-v3";
+const CACHE_NAME = "fieldnotes-shell-v11";
 const APP_SHELL_FILES = [
   "/",
   "/index.html",
-  "/styles.css?v=25",
-  "/app.js?v=33",
-  "/notes-editor.bundle.js?v=3",
+  "/styles.css?v=30",
+  "/app.js?v=41",
+  "/notes-editor.bundle.js?v=4",
   "/favicon.svg?v=1",
   "/manifest.webmanifest",
   "/apple-touch-icon.png",

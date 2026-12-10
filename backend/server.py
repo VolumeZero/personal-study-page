@@ -2,12 +2,14 @@ import base64
 import binascii
 import datetime as dt
 import hashlib
+import hmac
 import io
 import json
 import logging
 import mimetypes
 import os
 import re
+import secrets
 import shutil
 import sqlite3
 import subprocess
@@ -23,14 +25,19 @@ from email.parser import BytesParser
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.error import HTTPError, URLError
-from urllib.parse import parse_qs, unquote_to_bytes, urlencode, urlsplit
+from urllib.parse import parse_qs, quote, unquote_to_bytes, urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
+from xml.etree import ElementTree
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 WEB_ROOT = Path(__file__).resolve().parent.parent / "frontend"
 AI_INSTRUCTIONS_PATH = WEB_ROOT.parent / "AI.md"
 DATABASE_PATH = Path(os.environ.get("DATABASE_PATH", "/data/fieldnotes.sqlite3"))
 NOTES_ROOT = Path(os.environ.get("NOTES_PATH", "/notes")).resolve()
+DOCUMENTS_ROOT = Path(os.environ.get("DOCUMENTS_PATH", "/documents")).resolve()
+COLLABORA_URL = os.environ.get("COLLABORA_URL", "").strip().rstrip("/")
+WOPI_BASE_URL = os.environ.get("WOPI_BASE_URL", "").strip().rstrip("/")
+WOPI_SECRET = os.environ.get("WOPI_SECRET", "")
 LEGACY_DEFAULT_CLASS_ID = "ict-networking"
 VAPID_PRIVATE_KEY_PATH = Path(
     os.environ.get("VAPID_PRIVATE_KEY_PATH", str(DATABASE_PATH.parent / "vapid_private.pem"))
@@ -40,6 +47,12 @@ SERVER_STARTED_AT = time.monotonic()
 MAX_REQUEST_SIZE = 5 * 1024 * 1024
 MAX_NOTE_REQUEST_SIZE = 2 * 1024 * 1024
 MAX_NOTE_IMAGE_SIZE = 20 * 1024 * 1024
+MAX_DOCUMENT_UPLOAD_SIZE = 100 * 1024 * 1024
+MAX_WOPI_FILE_SIZE = 100 * 1024 * 1024
+MAX_WOPI_TOKEN_AGE = 10 * 60 * 60
+MAX_WOPI_LOCK_AGE = 30 * 60
+MAX_COLLABORA_DISCOVERY_SIZE = 2 * 1024 * 1024
+MAX_COLLABORA_CAPABILITIES_SIZE = 128 * 1024
 MAX_QUIZ_PACKAGE_SIZE = 25 * 1024 * 1024
 MAX_DOCX_CONVERSION_SIZE = 25 * 1024 * 1024
 MAX_IMAGE_PDF_REQUEST_SIZE = 105 * 1024 * 1024
@@ -110,6 +123,16 @@ PUSH_ENDPOINT_HOSTS = {
     "web.push.apple.com",
 }
 DISCORD_WEBHOOK_PATH = re.compile(r"^/api/webhooks/\d+/[A-Za-z0-9._-]+$")
+WOPI_ROUTE = re.compile(r"^/wopi/files/([A-Za-z0-9_-]+)(/contents)?$")
+COLLABORA_DOCUMENT_EXTENSIONS = {
+    ".doc", ".docm", ".docx", ".dot", ".dotm", ".dotx", ".odt", ".ott",
+    ".rtf", ".xls", ".xlsm", ".xlsx", ".xlt", ".xltm", ".xltx", ".ods",
+    ".ots", ".csv", ".ppt", ".pptm", ".pptx", ".pot", ".potm", ".potx",
+    ".odp", ".otp",
+}
+COLLABORA_ACTION_CACHE = {}
+WOPI_LOCKS = {}
+WOPI_LOCK_GUARD = threading.Lock()
 VAPID_PUBLIC_KEY = ""
 
 
@@ -132,6 +155,345 @@ def notes_path(relative_path, allow_root=False):
         if current.is_symlink():
             raise ValueError("Symbolic links are not supported in the notes folder.")
     return target
+
+
+def documents_path(relative_path, allow_root=False):
+    if not isinstance(relative_path, str) or "\\" in relative_path or "\0" in relative_path:
+        raise ValueError("Invalid document path.")
+    if not relative_path and allow_root:
+        return DOCUMENTS_ROOT
+    parts = relative_path.split("/")
+    if not relative_path or any(part in ("", ".", "..") for part in parts):
+        raise ValueError("Invalid document path.")
+    target = DOCUMENTS_ROOT.joinpath(*parts)
+    if not target.resolve().is_relative_to(DOCUMENTS_ROOT):
+        raise ValueError("Invalid document path.")
+    current = DOCUMENTS_ROOT
+    for part in parts:
+        current = current / part
+        if current.is_symlink():
+            raise ValueError("Symbolic links are not supported in document storage.")
+    return target
+
+
+def collabora_configuration():
+    if not COLLABORA_URL:
+        return {"enabled": False, "message": "Collabora editing is not configured."}
+    if not WOPI_BASE_URL:
+        return {"enabled": False, "message": "Set WOPI_BASE_URL to an address Collabora can reach."}
+    if len(WOPI_SECRET) < 32:
+        return {"enabled": False, "message": "Set WOPI_SECRET to a random secret of at least 32 characters."}
+    for value in (COLLABORA_URL, WOPI_BASE_URL):
+        parsed = urlsplit(value)
+        if (
+            parsed.scheme not in ("http", "https")
+            or not parsed.netloc
+            or parsed.query
+            or parsed.fragment
+            or parsed.username
+            or parsed.password
+        ):
+            return {"enabled": False, "message": "Collabora URLs must use HTTP or HTTPS."}
+    return {"enabled": True, "message": ""}
+
+
+def public_collabora_settings():
+    configuration = collabora_configuration()
+    return {
+        "collaboraUrl": COLLABORA_URL,
+        "wopiBaseUrl": WOPI_BASE_URL,
+        "secretConfigured": bool(WOPI_SECRET),
+        **configuration,
+    }
+
+
+def validate_collabora_settings(data):
+    settings = {}
+    for field, key in (
+        ("collaboraUrl", "Collabora URL"),
+        ("wopiBaseUrl", "WOPI base URL"),
+    ):
+        value = data.get(field, "")
+        if not isinstance(value, str):
+            raise ValueError(f"{key} must be a string.")
+        value = value.strip().rstrip("/")
+        if len(value) > 2048:
+            raise ValueError(f"{key} must be 2048 characters or fewer.")
+        if value:
+            try:
+                parsed = urlsplit(value)
+                parsed.port
+            except ValueError as error:
+                raise ValueError(f"{key} must be a valid HTTP or HTTPS URL.") from error
+            if (
+                parsed.scheme not in ("http", "https")
+                or not parsed.netloc
+                or parsed.query
+                or parsed.fragment
+                or parsed.username
+                or parsed.password
+            ):
+                raise ValueError(f"{key} must be a valid HTTP or HTTPS URL.")
+        settings[field] = value
+
+    secret = data.get("secret", "")
+    clear_secret = data.get("clearSecret", False)
+    if not isinstance(secret, str):
+        raise ValueError("WOPI secret must be a string.")
+    if not isinstance(clear_secret, bool):
+        raise ValueError("clearSecret must be a boolean.")
+    secret = secret.strip()
+    if len(secret) > 4096:
+        raise ValueError("WOPI secret must be 4096 characters or fewer.")
+    if secret and len(secret) < 32:
+        raise ValueError("WOPI secret must be at least 32 characters.")
+    if secret and clear_secret:
+        raise ValueError("Enter a new WOPI secret or choose to clear the saved one, not both.")
+    settings["secret"] = secret
+    settings["clearSecret"] = clear_secret
+    return settings
+
+
+def save_collabora_settings(data):
+    global COLLABORA_URL, WOPI_BASE_URL, WOPI_SECRET
+
+    settings = validate_collabora_settings(data)
+    collabora_url = settings["collaboraUrl"]
+    wopi_base_url = settings["wopiBaseUrl"]
+    secret = "" if settings["clearSecret"] else settings["secret"] or WOPI_SECRET
+
+    with closing(connect_database()) as connection:
+        with connection:
+            connection.executemany(
+                """
+                INSERT INTO app_metadata (name, value) VALUES (?, ?)
+                ON CONFLICT(name) DO UPDATE SET value = excluded.value
+                """,
+                [
+                    ("collabora_url", collabora_url),
+                    ("wopi_base_url", wopi_base_url),
+                    ("wopi_secret", secret),
+                ],
+            )
+
+    COLLABORA_URL = collabora_url
+    WOPI_BASE_URL = wopi_base_url
+    WOPI_SECRET = secret
+    COLLABORA_ACTION_CACHE.clear()
+    return public_collabora_settings()
+
+
+def test_collabora_connection():
+    settings = validate_collabora_settings(
+        {
+            "collaboraUrl": COLLABORA_URL,
+            "wopiBaseUrl": WOPI_BASE_URL,
+            "secret": "",
+            "clearSecret": False,
+        }
+    )
+    if not settings["collaboraUrl"]:
+        raise ValueError("Save a Collabora server URL before testing the connection.")
+
+    discovery_url = f"{settings['collaboraUrl']}/hosting/discovery"
+    request = Request(discovery_url, headers={"User-Agent": "Fieldnotes"})
+    with build_opener().open(request, timeout=10) as response:
+        discovery = response.read(MAX_COLLABORA_DISCOVERY_SIZE + 1)
+    if len(discovery) > MAX_COLLABORA_DISCOVERY_SIZE:
+        raise ValueError("Collabora discovery response is too large.")
+
+    root = ElementTree.fromstring(discovery)
+    capabilities, capabilities_message = read_collabora_capabilities(
+        settings["collaboraUrl"]
+    )
+    supports_docx = any(
+        action.tag.rsplit("}", 1)[-1] == "action"
+        and action.get("ext", "").lower() == "docx"
+        and action.get("name") == "edit"
+        and bool(action.get("urlsrc"))
+        for action in root.iter()
+    )
+    return {
+        "reachable": True,
+        "productName": capability_text(
+            capabilities, "productName", root.get("productName", "Collabora Online")
+        ),
+        "productVersion": capability_text(
+            capabilities, "productVersion", root.get("productVersion", "")
+        ),
+        "productVersionHash": capability_text(
+            capabilities, "productVersionHash", root.get("productVersionHash", "")
+        ),
+        "capabilitiesMessage": capabilities_message,
+        "browserUrl": settings["collaboraUrl"],
+        "wopiBaseUrl": settings["wopiBaseUrl"],
+        "supportsDocx": supports_docx,
+    }
+
+
+def read_collabora_capabilities(collabora_url):
+    request = Request(
+        f"{collabora_url}/hosting/capabilities",
+        headers={"User-Agent": "Fieldnotes"},
+    )
+    try:
+        with build_opener().open(request, timeout=10) as response:
+            body = response.read(MAX_COLLABORA_CAPABILITIES_SIZE + 1)
+    except HTTPError as error:
+        return {}, f"Capabilities endpoint returned HTTP {error.code}; version details unavailable."
+    except (URLError, OSError):
+        return {}, "Could not read the capabilities endpoint; version details unavailable."
+
+    if len(body) > MAX_COLLABORA_CAPABILITIES_SIZE:
+        return {}, "Capabilities response is too large; version details unavailable."
+    try:
+        capabilities = json.loads(body)
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return {}, "Collabora returned invalid capabilities data; version details unavailable."
+    if not isinstance(capabilities, dict):
+        return {}, "Collabora returned unexpected capabilities data; version details unavailable."
+    return capabilities, ""
+
+
+def capability_text(capabilities, name, fallback=""):
+    value = capabilities.get(name, fallback)
+    return value[:120] if isinstance(value, str) else fallback[:120]
+
+
+def document_directory_size(directory):
+    total = 0
+
+    def raise_walk_error(error):
+        raise error
+
+    for current, directory_names, file_names in os.walk(
+        directory, followlinks=False, onerror=raise_walk_error
+    ):
+        current_path = Path(current)
+        directory_names[:] = sorted(
+            name for name in directory_names
+            if not (current_path / name).is_symlink()
+        )
+        for name in file_names:
+            file_path = current_path / name
+            if file_path.is_symlink():
+                continue
+            if file_path.is_file():
+                total += file_path.stat().st_size
+    return total
+
+
+def list_documents(relative_folder):
+    folder = documents_path(relative_folder, allow_root=True)
+    if not folder.is_dir():
+        raise FileNotFoundError("The selected document folder does not exist.")
+    folders = []
+    files = []
+    for entry in folder.iterdir():
+        if entry.is_symlink():
+            continue
+        relative = entry.relative_to(DOCUMENTS_ROOT).as_posix()
+        if entry.is_dir():
+            folders.append({
+                "path": relative,
+                "name": entry.name,
+                "modified": entry.stat().st_mtime,
+                "size": document_directory_size(entry),
+            })
+        elif entry.is_file():
+            extension = entry.suffix.lower()
+            files.append({
+                "path": relative,
+                "name": entry.name,
+                "modified": entry.stat().st_mtime,
+                "size": entry.stat().st_size,
+                "extension": extension,
+                "canEdit": extension in COLLABORA_DOCUMENT_EXTENSIONS,
+                "preview": "markdown" if extension == ".md" else "pdf" if extension == ".pdf" else "",
+            })
+    usage = shutil.disk_usage(DOCUMENTS_ROOT)
+    return {
+        "path": relative_folder,
+        "folders": sorted(folders, key=lambda item: item["name"].casefold()),
+        "files": sorted(files, key=lambda item: item["name"].casefold()),
+        "storage": {
+            "directoryBytes": document_directory_size(DOCUMENTS_ROOT),
+            "diskTotalBytes": usage.total,
+            "diskFreeBytes": usage.free,
+        },
+        "collabora": collabora_configuration(),
+    }
+
+
+def document_id(relative_path):
+    return base64.urlsafe_b64encode(relative_path.encode("utf-8")).decode("ascii").rstrip("=")
+
+
+def document_path_from_id(file_id):
+    try:
+        padding = "=" * (-len(file_id) % 4)
+        relative_path = base64.urlsafe_b64decode(file_id + padding).decode("utf-8")
+    except (ValueError, UnicodeDecodeError, binascii.Error) as error:
+        raise ValueError("Invalid WOPI file id.") from error
+    if document_id(relative_path) != file_id:
+        raise ValueError("Invalid WOPI file id.")
+    return relative_path
+
+
+def create_wopi_token(file_id):
+    expires = int(time.time()) + MAX_WOPI_TOKEN_AGE
+    payload = base64.urlsafe_b64encode(
+        json.dumps(
+            {"fileId": file_id, "expires": expires, "nonce": secrets.token_urlsafe(16)},
+            separators=(",", ":"),
+        ).encode("utf-8")
+    ).decode("ascii").rstrip("=")
+    signature = hmac.new(WOPI_SECRET.encode("utf-8"), payload.encode("ascii"), hashlib.sha256).digest()
+    return f"{payload}.{base64.urlsafe_b64encode(signature).decode('ascii').rstrip('=')}", expires
+
+
+def valid_wopi_token(file_id, token):
+    try:
+        payload, supplied_signature = token.split(".", 1)
+        signature = hmac.new(
+            WOPI_SECRET.encode("utf-8"), payload.encode("ascii"), hashlib.sha256
+        ).digest()
+        expected_signature = base64.urlsafe_b64encode(signature).decode("ascii").rstrip("=")
+        if not hmac.compare_digest(supplied_signature, expected_signature):
+            return False
+        decoded = base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4))
+        token_data = json.loads(decoded.decode("utf-8"))
+        return (
+            token_data.get("fileId") == file_id
+            and isinstance(token_data.get("expires"), int)
+            and int(time.time()) <= token_data["expires"]
+        )
+    except (ValueError, UnicodeDecodeError, binascii.Error, json.JSONDecodeError):
+        return False
+
+
+def collabora_edit_action(extension):
+    cached = COLLABORA_ACTION_CACHE.get(extension)
+    if cached:
+        return cached
+    discovery_url = f"{COLLABORA_URL}/hosting/discovery"
+    request = Request(discovery_url, headers={"User-Agent": "Fieldnotes"})
+    with build_opener().open(request, timeout=10) as response:
+        discovery = response.read(MAX_COLLABORA_DISCOVERY_SIZE + 1)
+    if len(discovery) > MAX_COLLABORA_DISCOVERY_SIZE:
+        raise ValueError("Collabora discovery response is too large.")
+    root = ElementTree.fromstring(discovery)
+    for action in root.iter():
+        if (
+            action.tag.rsplit("}", 1)[-1] == "action"
+            and action.get("ext", "").lower() == extension.lstrip(".").lower()
+            and action.get("name") == "edit"
+        ):
+            url = action.get("urlsrc")
+            if url:
+                COLLABORA_ACTION_CACHE[extension] = url
+                return url
+    raise ValueError("Collabora does not support editing this file type.")
 
 
 def class_notes_folder_name(class_name):
@@ -546,8 +908,11 @@ def calendar_occurrence(row, event_date):
 
 
 def initialize_database():
+    global COLLABORA_URL, WOPI_BASE_URL, WOPI_SECRET
+
     DATABASE_PATH.parent.mkdir(parents=True, exist_ok=True)
     NOTES_ROOT.mkdir(parents=True, exist_ok=True)
+    DOCUMENTS_ROOT.mkdir(parents=True, exist_ok=True)
     with closing(connect_database()) as connection:
         connection.executescript(
             """
@@ -673,6 +1038,23 @@ def initialize_database():
             connection.execute(
                 "INSERT OR IGNORE INTO app_metadata (name, value) VALUES ('pinned_notes', '[]')"
             )
+            connection.executemany(
+                "INSERT OR IGNORE INTO app_metadata (name, value) VALUES (?, ?)",
+                [
+                    ("collabora_url", COLLABORA_URL),
+                    ("wopi_base_url", WOPI_BASE_URL),
+                    ("wopi_secret", WOPI_SECRET),
+                ],
+            )
+        collabora_metadata = {
+            row["name"]: row["value"]
+            for row in connection.execute(
+                "SELECT name, value FROM app_metadata WHERE name IN ('collabora_url', 'wopi_base_url', 'wopi_secret')"
+            )
+        }
+        COLLABORA_URL = collabora_metadata.get("collabora_url", "")
+        WOPI_BASE_URL = collabora_metadata.get("wopi_base_url", "")
+        WOPI_SECRET = collabora_metadata.get("wopi_secret", "")
 
 
 def read_workspace():
@@ -1891,6 +2273,22 @@ class FieldnotesHandler(SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=str(WEB_ROOT), **kwargs)
 
+    def log_message(self, format_string, *args):
+        if "access_token=" not in self.requestline:
+            super().log_message(format_string, *args)
+            return
+        safe_request_line = re.sub(
+            r"([?&]access_token=)[^&\s]+",
+            r"\1[redacted]",
+            self.requestline,
+        )
+        logging.info(
+            "%s - - [%s] %s",
+            self.address_string(),
+            self.log_date_time_string(),
+            safe_request_line,
+        )
+
     def send_json(self, status, data):
         body = json.dumps(data, ensure_ascii=False).encode("utf-8")
         self.send_response(status)
@@ -1899,6 +2297,165 @@ class FieldnotesHandler(SimpleHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
         self.wfile.write(body)
+
+    def send_wopi_response(self, status, body=b"", headers=None):
+        self.send_response(status)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        for name, value in (headers or {}).items():
+            self.send_header(name, value)
+        self.end_headers()
+        if body:
+            self.wfile.write(body)
+
+    def wopi_document(self, file_id):
+        if not collabora_configuration()["enabled"]:
+            self.send_wopi_response(503)
+            return None
+        query = parse_qs(urlsplit(self.path).query)
+        token = query.get("access_token", [""])[0]
+        if not valid_wopi_token(file_id, token):
+            self.send_wopi_response(401)
+            return None
+        try:
+            relative_path = document_path_from_id(file_id)
+            document = documents_path(relative_path)
+        except ValueError:
+            self.send_wopi_response(404)
+            return None
+        if not document.is_file() or document.suffix.lower() not in COLLABORA_DOCUMENT_EXTENSIONS:
+            self.send_wopi_response(404)
+            return None
+        return document
+
+    def handle_wopi_get(self, route_match):
+        file_id, contents = route_match.groups()
+        document = self.wopi_document(file_id)
+        if document is None:
+            return
+        try:
+            if contents:
+                body = document.read_bytes()
+                self.send_wopi_response(
+                    200,
+                    body,
+                    {"Content-Type": "application/octet-stream"},
+                )
+                return
+            stat = document.stat()
+            info = {
+                "BaseFileName": document.name,
+                "Size": stat.st_size,
+                "OwnerId": "fieldnotes",
+                "UserId": "fieldnotes-user",
+                "UserFriendlyName": "Fieldnotes user",
+                "UserCanWrite": True,
+                "UserCanRename": False,
+                "UserCanNotWriteRelative": True,
+                "SupportsUpdate": True,
+                "SupportsLocks": True,
+                "Version": f"{stat.st_mtime_ns}-{stat.st_size}",
+            }
+            body = json.dumps(info).encode("utf-8")
+            self.send_wopi_response(
+                200,
+                body,
+                {"Content-Type": "application/json; charset=utf-8"},
+            )
+        except OSError:
+            logging.exception("Could not read a WOPI document.")
+            self.send_wopi_response(500)
+
+    def handle_wopi_post(self, route_match):
+        file_id, contents = route_match.groups()
+        document = self.wopi_document(file_id)
+        if document is None:
+            return
+        operation = self.headers.get("X-WOPI-Override", "").upper()
+        lock_id = self.headers.get("X-WOPI-Lock", "")
+        if contents:
+            if operation != "PUT":
+                self.send_wopi_response(501)
+                return
+            try:
+                content_length = int(self.headers.get("Content-Length", "0"))
+            except ValueError:
+                self.send_wopi_response(400)
+                return
+            if content_length <= 0 or content_length > MAX_WOPI_FILE_SIZE:
+                self.send_wopi_response(413)
+                return
+            payload = self.rfile.read(content_length)
+            if len(payload) != content_length:
+                self.send_wopi_response(400)
+                return
+            with WOPI_LOCK_GUARD:
+                current = WOPI_LOCKS.get(file_id)
+                if current and current[1] <= time.monotonic():
+                    WOPI_LOCKS.pop(file_id, None)
+                    current = None
+                if current is None or current[0] != lock_id:
+                    self.send_wopi_response(
+                        409,
+                        headers={"X-WOPI-Lock": current[0] if current else ""},
+                    )
+                    return
+                WOPI_LOCKS[file_id] = (lock_id, time.monotonic() + MAX_WOPI_LOCK_AGE)
+            try:
+                temporary_path = document.with_name(f".{document.name}.{uuid.uuid4().hex}.tmp")
+                try:
+                    with temporary_path.open("xb") as document_file:
+                        document_file.write(payload)
+                        document_file.flush()
+                        os.fsync(document_file.fileno())
+                    temporary_path.replace(document)
+                finally:
+                    if temporary_path.exists():
+                        temporary_path.unlink()
+                stat = document.stat()
+                self.send_wopi_response(
+                    200,
+                    headers={"X-WOPI-ItemVersion": f"{stat.st_mtime_ns}-{stat.st_size}"},
+                )
+            except OSError:
+                logging.exception("Could not save a WOPI document.")
+                self.send_wopi_response(500)
+            return
+
+        if operation not in {"LOCK", "REFRESH_LOCK", "UNLOCK", "GET_LOCK"}:
+            self.send_wopi_response(501)
+            return
+        if operation != "GET_LOCK" and not lock_id:
+            self.send_wopi_response(400)
+            return
+        with WOPI_LOCK_GUARD:
+            current = WOPI_LOCKS.get(file_id)
+            if current and current[1] <= time.monotonic():
+                WOPI_LOCKS.pop(file_id, None)
+                current = None
+            response_headers = {"X-WOPI-Lock": current[0] if current else ""}
+            if operation == "GET_LOCK":
+                self.send_wopi_response(200, headers=response_headers)
+                return
+            if operation == "LOCK":
+                if current is None:
+                    WOPI_LOCKS[file_id] = (lock_id, time.monotonic() + MAX_WOPI_LOCK_AGE)
+                    self.send_wopi_response(200)
+                elif current[0] == lock_id:
+                    WOPI_LOCKS[file_id] = (lock_id, time.monotonic() + MAX_WOPI_LOCK_AGE)
+                    self.send_wopi_response(200)
+                else:
+                    self.send_wopi_response(409, headers=response_headers)
+                return
+            if current is None or current[0] != lock_id:
+                self.send_wopi_response(409, headers=response_headers)
+            elif operation == "UNLOCK":
+                WOPI_LOCKS.pop(file_id, None)
+                self.send_wopi_response(200)
+            else:
+                WOPI_LOCKS[file_id] = (lock_id, time.monotonic() + MAX_WOPI_LOCK_AGE)
+                self.send_wopi_response(200)
 
     def read_json_body(self, maximum_size):
         try:
@@ -1912,8 +2469,110 @@ class FieldnotesHandler(SimpleHTTPRequestHandler):
             raise ValueError("Request body must be a JSON object.")
         return data
 
+    def send_document_file(self, document, disposition):
+        body = document.read_bytes()
+        filename = document.name
+        ascii_filename = re.sub(r"[^A-Za-z0-9._-]+", "-", filename).strip("-._") or "document"
+        self.send_response(200)
+        self.send_header(
+            "Content-Type",
+            "application/pdf" if disposition == "inline" else "application/octet-stream",
+        )
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header(
+            "Content-Disposition",
+            f'{disposition}; filename="{ascii_filename}"; filename*=UTF-8\'\'{quote(filename)}',
+        )
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def handle_documents_get(self, path):
+        query = parse_qs(urlsplit(self.path).query)
+        relative_path = query.get("path", [""])[0]
+        try:
+            if path == "/api/documents":
+                self.send_json(200, list_documents(relative_path))
+                return
+            document = documents_path(relative_path)
+            if not document.is_file():
+                self.send_json(404, {"error": "Document not found."})
+                return
+            if path == "/api/documents/markdown":
+                if document.suffix.lower() != ".md":
+                    self.send_json(400, {"error": "Markdown preview is only available for .md files."})
+                    return
+                if document.stat().st_size > MAX_NOTE_REQUEST_SIZE:
+                    self.send_json(413, {"error": "Markdown preview is limited to 2 MB."})
+                    return
+                self.send_json(
+                    200,
+                    {"path": relative_path, "content": document.read_text(encoding="utf-8")},
+                )
+                return
+            if path == "/api/documents/content":
+                if document.suffix.lower() != ".pdf":
+                    self.send_json(400, {"error": "Inline preview is only available for PDF files."})
+                    return
+                if document.stat().st_size > MAX_WOPI_FILE_SIZE:
+                    self.send_json(413, {"error": "PDF preview is limited to 100 MB."})
+                    return
+                self.send_document_file(document, "inline")
+                return
+            if path == "/api/documents/download":
+                self.send_document_file(document, "attachment")
+                return
+            if path == "/api/documents/editor":
+                configuration = collabora_configuration()
+                if not configuration["enabled"]:
+                    self.send_json(503, {"error": configuration["message"]})
+                    return
+                extension = document.suffix.lower()
+                if extension not in COLLABORA_DOCUMENT_EXTENSIONS:
+                    self.send_json(400, {"error": "Collabora editing is not supported for this file type."})
+                    return
+                action_url = collabora_edit_action(extension)
+                file_id = document_id(relative_path)
+                token, expires = create_wopi_token(file_id)
+                wopi_src = f"{WOPI_BASE_URL}/wopi/files/{file_id}"
+                self.send_json(
+                    200,
+                    {
+                        "actionUrl": action_url,
+                        "wopiSrc": wopi_src,
+                        "accessToken": token,
+                        "accessTokenTtl": expires * 1000,
+                    },
+                )
+                return
+            self.send_error(404)
+        except ValueError as error:
+            self.send_json(400, {"error": str(error)})
+        except FileNotFoundError:
+            self.send_json(404, {"error": "Document not found."})
+        except (OSError, UnicodeDecodeError):
+            logging.exception("Could not read a stored document.")
+            self.send_json(500, {"error": "Could not read the selected document."})
+        except (HTTPError, URLError, ElementTree.ParseError):
+            logging.exception("Could not get the Collabora editor configuration.")
+            self.send_json(502, {"error": "Could not connect to Collabora discovery."})
+
     def do_GET(self):
         path = urlsplit(self.path).path
+        wopi_route = WOPI_ROUTE.fullmatch(path)
+        if wopi_route:
+            self.handle_wopi_get(wopi_route)
+            return
+        if path in {
+            "/api/documents",
+            "/api/documents/markdown",
+            "/api/documents/content",
+            "/api/documents/download",
+            "/api/documents/editor",
+        }:
+            self.handle_documents_get(path)
+            return
         if path == "/api/server-status":
             try:
                 disk = shutil.disk_usage(DATABASE_PATH.parent)
@@ -2057,6 +2716,9 @@ class FieldnotesHandler(SimpleHTTPRequestHandler):
                 logging.exception("Could not read the SQLite workspace.")
                 self.send_json(500, {"error": "Could not read the workspace database."})
             return
+        if path == "/api/settings/collabora":
+            self.send_json(200, public_collabora_settings())
+            return
         if path == "/api/calendar/events":
             query = parse_qs(urlsplit(self.path).query)
             try:
@@ -2098,6 +2760,122 @@ class FieldnotesHandler(SimpleHTTPRequestHandler):
 
     def do_POST(self):
         path = urlsplit(self.path).path
+        wopi_route = WOPI_ROUTE.fullmatch(path)
+        if wopi_route:
+            self.handle_wopi_post(wopi_route)
+            return
+        if path == "/api/settings/collabora/test":
+            try:
+                if self.read_json_body(1024):
+                    raise ValueError("Connection test requests must have an empty JSON object.")
+                self.send_json(200, test_collabora_connection())
+            except ValueError as error:
+                self.send_json(
+                    400,
+                    {
+                        "error": str(error),
+                        "browserUrl": COLLABORA_URL,
+                        "wopiBaseUrl": WOPI_BASE_URL,
+                    },
+                )
+            except HTTPError as error:
+                logging.warning("Collabora discovery test returned HTTP %s.", error.code)
+                self.send_json(
+                    502,
+                    {
+                        "error": f"Collabora discovery returned HTTP {error.code}.",
+                        "browserUrl": COLLABORA_URL,
+                        "wopiBaseUrl": WOPI_BASE_URL,
+                    },
+                )
+            except (URLError, ElementTree.ParseError, OSError):
+                logging.exception("Could not test the Collabora connection.")
+                self.send_json(
+                    502,
+                    {
+                        "error": "Could not connect to or read Collabora discovery.",
+                        "browserUrl": COLLABORA_URL,
+                        "wopiBaseUrl": WOPI_BASE_URL,
+                    },
+                )
+            return
+        if path == "/api/settings/collabora":
+            try:
+                settings = save_collabora_settings(
+                    self.read_json_body(MAX_REQUEST_SIZE)
+                )
+                self.send_json(200, settings)
+            except ValueError as error:
+                self.send_json(400, {"error": str(error)})
+            except sqlite3.Error:
+                logging.exception("Could not save Collabora settings.")
+                self.send_json(500, {"error": "Could not save Collabora settings."})
+            return
+        if path == "/api/documents/folders":
+            try:
+                data = self.read_json_body(MAX_NOTE_REQUEST_SIZE)
+                relative_path = data.get("path")
+                folder = documents_path(relative_path)
+                if not folder.parent.is_dir():
+                    self.send_json(404, {"error": "The parent document folder does not exist."})
+                    return
+                folder.mkdir()
+                self.send_json(201, {"path": relative_path})
+            except FileExistsError:
+                self.send_json(409, {"error": "A file or folder with that name already exists."})
+            except ValueError as error:
+                self.send_json(400, {"error": str(error)})
+            except OSError:
+                logging.exception("Could not create a document folder.")
+                self.send_json(500, {"error": "Could not create the document folder."})
+            return
+        if path == "/api/documents/upload":
+            query = parse_qs(urlsplit(self.path).query)
+            relative_folder = query.get("path", [""])[0]
+            try:
+                try:
+                    file_name = unquote_to_bytes(
+                        self.headers.get("X-Fieldnotes-File-Name", "")
+                    ).decode("utf-8")
+                except UnicodeDecodeError as error:
+                    raise ValueError("The selected filename is invalid.") from error
+                if (
+                    not file_name
+                    or file_name in (".", "..")
+                    or "/" in file_name
+                    or "\\" in file_name
+                    or "\0" in file_name
+                    or any(ord(char) < 32 for char in file_name)
+                ):
+                    raise ValueError("The selected filename is invalid.")
+                folder = documents_path(relative_folder, allow_root=True)
+                if not folder.is_dir():
+                    self.send_json(404, {"error": "The selected document folder does not exist."})
+                    return
+                try:
+                    content_length = int(self.headers.get("Content-Length", "0"))
+                except ValueError as error:
+                    raise ValueError("Invalid Content-Length.") from error
+                if content_length <= 0 or content_length > MAX_DOCUMENT_UPLOAD_SIZE:
+                    self.send_json(413, {"error": "Document uploads must be between 1 byte and 100 MB."})
+                    return
+                payload = self.rfile.read(content_length)
+                if len(payload) != content_length:
+                    raise ValueError("The uploaded document was incomplete.")
+                target = documents_path(
+                    f"{relative_folder}/{file_name}" if relative_folder else file_name
+                )
+                with target.open("xb") as document_file:
+                    document_file.write(payload)
+                self.send_json(201, {"path": target.relative_to(DOCUMENTS_ROOT).as_posix()})
+            except FileExistsError:
+                self.send_json(409, {"error": "A file or folder with that name already exists."})
+            except ValueError as error:
+                self.send_json(400, {"error": str(error)})
+            except OSError:
+                logging.exception("Could not save an uploaded document.")
+                self.send_json(500, {"error": "Could not save the selected document."})
+            return
         if path == "/api/convert/docx-to-pdf":
             try:
                 try:
@@ -2319,6 +3097,29 @@ class FieldnotesHandler(SimpleHTTPRequestHandler):
 
     def do_DELETE(self):
         path = urlsplit(self.path)
+        if path.path in ("/api/documents/file", "/api/documents/folder"):
+            relative_path = parse_qs(path.query).get("path", [""])[0]
+            try:
+                target = documents_path(relative_path)
+                if path.path == "/api/documents/file":
+                    if not target.is_file():
+                        self.send_json(404, {"error": "Document not found."})
+                        return
+                    target.unlink()
+                else:
+                    if not target.is_dir():
+                        self.send_json(404, {"error": "Document folder not found."})
+                        return
+                    shutil.rmtree(target)
+                self.send_json(200, {"ok": True})
+            except ValueError as error:
+                self.send_json(400, {"error": str(error)})
+            except FileNotFoundError:
+                self.send_json(404, {"error": "The selected document or folder was not found."})
+            except OSError:
+                logging.exception("Could not delete a stored document.")
+                self.send_json(500, {"error": "Could not delete the selected document."})
+            return
         if path.path == "/api/calendar/events":
             query = parse_qs(path.query)
             event_id = query.get("id", [""])[0]

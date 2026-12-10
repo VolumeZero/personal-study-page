@@ -38,7 +38,7 @@ const DEFAULT_DASHBOARD_LAYOUT = {
 const MAX_PINNED_NOTES = 20;
 const app = document.querySelector("#app");
 const toast = document.querySelector("#toast");
-const titles = { dashboard: "Overview", classes: "My classes", assignments: "Assignments", calendar: "Calendar", quizzes: "Quiz lab", notes: "Notes", converter: "File converter", settings: "Settings", "quiz-run": "Quiz lab", "quiz-results": "Quiz results" };
+const titles = { dashboard: "Overview", classes: "My classes", assignments: "Assignments", calendar: "Calendar", quizzes: "Quiz lab", notes: "Notes", documents: "Documents", converter: "File converter", settings: "Settings", "quiz-run": "Quiz lab", "quiz-results": "Quiz results" };
 const MAX_DOCX_FILE_SIZE = 25 * 1024 * 1024;
 const MAX_IMAGE_PDF_FILE_COUNT = 20;
 const MAX_IMAGE_PDF_FILE_SIZE = 20 * 1024 * 1024;
@@ -93,6 +93,17 @@ let noteSearchError = "";
 let noteSearchLoading = false;
 let noteSearchTimer;
 let noteSearchRequestId = 0;
+let documentFolder = "";
+let documentIndex = { folders: [], files: [], storage: {}, collabora: { enabled: false } };
+let activeDocumentPath = "";
+let activeDocumentMode = "";
+let activeDocumentContent = "";
+let collaboraOpenError = "";
+let documentOpenTimer = null;
+let pendingDocumentOpenPath = "";
+let documentViewer = null;
+let documentBrowserVisible = true;
+let documentDragDepth = 0;
 let dashboardWeekRequestId = 0;
 let toastTimer;
 let dashboardLayoutSaveQueue = Promise.resolve();
@@ -480,13 +491,19 @@ function sortedAssignments() {
 
 async function setPage(nextPage, openNotePath = "") {
   if (page === "notes" && nextPage !== "notes" && !await saveActiveNote()) return;
+  if (page === "documents" && nextPage !== "documents") cancelPendingDocumentOpen();
   if (page === "notes" && nextPage !== "notes" && noteEditor) {
     noteEditor.destroy();
     noteEditor = null;
   }
+  if (page === "documents" && nextPage !== "documents" && documentViewer) {
+    documentViewer.destroy();
+    documentViewer = null;
+  }
   closeMobileNav();
   page = nextPage;
   app.classList.toggle("notes-page-wide", page === "notes");
+  app.classList.toggle("documents-page-wide", page === "documents");
   document.querySelectorAll(".nav-link").forEach((button) => {
     button.classList.toggle("active", button.dataset.view === (page === "quiz-run" || page === "quiz-results" ? "quizzes" : page));
   });
@@ -497,16 +514,364 @@ async function setPage(nextPage, openNotePath = "") {
 
 function render() {
   app.classList.toggle("notes-page-wide", page === "notes");
+  app.classList.toggle("documents-page-wide", page === "documents");
   if (page === "dashboard") renderDashboard();
   else if (page === "classes") renderClasses();
   else if (page === "assignments") renderAssignments();
   else if (page === "calendar") void renderCalendar();
   else if (page === "quizzes") renderQuizzes();
   else if (page === "notes") void renderNotes();
+  else if (page === "documents") void renderDocuments();
   else if (page === "converter") renderFileConverter();
   else if (page === "settings") renderSettings();
   else if (page === "quiz-run") renderQuizQuestion();
   else if (page === "quiz-results") renderQuizResults();
+}
+
+function joinDocumentPath(folder, name) {
+  return folder ? `${folder}/${name}` : name;
+}
+
+function documentName(path) {
+  return path.split("/").pop() || path;
+}
+
+function cancelPendingDocumentOpen() {
+  if (documentOpenTimer !== null) clearTimeout(documentOpenTimer);
+  documentOpenTimer = null;
+  pendingDocumentOpenPath = "";
+}
+
+async function renderDocuments() {
+  const requestId = (renderDocuments.requestId ?? 0) + 1;
+  renderDocuments.requestId = requestId;
+  app.innerHTML = `<div class="loading-state">Loading your documents…</div>`;
+  try {
+    const response = await fetch(`/api/documents?path=${encodeURIComponent(documentFolder)}`);
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || `Document request failed with status ${response.status}.`);
+    if (requestId !== renderDocuments.requestId || page !== "documents") return;
+    if (!data || !Array.isArray(data.folders) || !Array.isArray(data.files)) {
+      throw new Error("The server returned documents in an unexpected format.");
+    }
+    documentIndex = data;
+    renderDocumentsWorkspace();
+    if (activeDocumentPath) await openDocument(activeDocumentPath);
+  } catch (error) {
+    if (requestId !== renderDocuments.requestId || page !== "documents") return;
+    console.error("Could not load stored documents.", error);
+    app.innerHTML = `<section class="section-card"><div class="section-heading"><div><h2>Documents are unavailable</h2><p>${escapeHtml(error.message)}</p></div></div><div class="assignment-list"><button class="button button-primary" type="button" data-retry-documents>Try again</button></div></section>`;
+  }
+}
+
+function renderDocumentBreadcrumbs() {
+  if (!documentFolder) return `<span class="notes-breadcrumb-current" aria-current="page">All documents</span>`;
+  const crumbs = documentFolder.split("/").map((segment, index, segments) => {
+    const path = segments.slice(0, index + 1).join("/");
+    const crumb = index === segments.length - 1
+      ? `<span class="notes-breadcrumb-current" aria-current="page">${escapeHtml(segment)}</span>`
+      : `<button class="notes-breadcrumb" type="button" data-open-document-folder="${escapeHtml(path)}">${escapeHtml(segment)}</button>`;
+    return `<span class="notes-breadcrumb-separator" aria-hidden="true">/</span>${crumb}`;
+  }).join("");
+  return `<button class="notes-breadcrumb" type="button" data-open-document-folder="">All documents</button>${crumbs}`;
+}
+
+function renderDocumentRows() {
+  const linkedNotes = !documentFolder ? `
+    <div class="note-browser-item">
+      <button class="note-list-item note-folder-item" type="button" data-open-linked-notes title="Open and edit notes in the Notes workspace">
+        <span aria-hidden="true">✎</span><span class="note-list-copy"><strong>Notes</strong><small>Linked notes folder</small></span><span class="note-item-arrow">›</span>
+      </button>
+    </div>` : "";
+  const folders = documentIndex.folders.map((folder) => `
+    <div class="note-browser-item">
+      <button class="note-list-item note-folder-item" type="button" data-open-document-folder="${escapeHtml(folder.path)}">
+        <span aria-hidden="true">▰</span><span class="note-list-copy"><strong>${escapeHtml(folder.name)}</strong><small>${formatBytes(folder.size)} · folder</small></span><span class="note-item-arrow">›</span>
+      </button>
+      <button class="icon-button note-delete-button" type="button" data-delete-document-folder="${escapeHtml(folder.path)}" aria-label="Delete folder ${escapeHtml(folder.name)}" title="Delete folder and its contents">×</button>
+    </div>`).join("");
+  const files = documentIndex.files.map((file) => `
+    <div class="note-browser-item">
+      <button class="note-list-item ${activeDocumentPath === file.path ? "selected" : ""}" type="button" data-open-document="${escapeHtml(file.path)}" ${file.canEdit ? `title="${documentIndex.collabora?.enabled ? "Double-click to open in Collabora" : "Collabora is not configured"}"` : ""}>
+        <span class="note-file-icon" aria-hidden="true">${file.preview === "pdf" ? "▧" : file.preview === "markdown" ? "M↓" : "▤"}</span>
+        <span class="note-list-copy"><strong>${escapeHtml(file.name)}</strong><small>${formatBytes(file.size)} · ${new Date(file.modified * 1000).toLocaleDateString()}</small></span>
+      </button>
+      <a class="icon-button document-download-button" href="/api/documents/download?path=${encodeURIComponent(file.path)}" download aria-label="Download ${escapeHtml(file.name)}" title="Download">↓</a>
+      <button class="icon-button note-delete-button" type="button" data-delete-document="${escapeHtml(file.path)}" aria-label="Delete ${escapeHtml(file.name)}" title="Delete file">×</button>
+    </div>`).join("");
+  return `${linkedNotes}${folders}${files || (!linkedNotes && !folders ? `<p class="note-list-empty">This folder is empty. Upload a file or create a folder to get started.</p>` : "")}`;
+}
+
+function renderDocumentPreview() {
+  if (!activeDocumentPath) {
+    return `<div class="note-editor-empty">
+      <button class="notes-show-files" type="button" data-toggle-document-browser aria-controls="documents-browser" aria-expanded="${documentBrowserVisible}">☰ Show files</button>
+      <span aria-hidden="true">▧</span><h2>Choose a document</h2><p>PDFs and Markdown files preview here. Supported office files can open in Collabora when configured.</p></div>`;
+  }
+  const title = documentName(activeDocumentPath);
+  const file = documentIndex.files.find((item) => item.path === activeDocumentPath);
+  const canEdit = Boolean(file?.canEdit);
+  let content = `<div class="documents-preview-message"><p>This file type can be stored and downloaded, but does not have an in-app preview.</p></div>`;
+  if (activeDocumentMode === "markdown") {
+    content = `<div class="notes-editor-content"><div id="document-markdown-preview" class="note-wysiwyg" aria-label="Markdown document preview"></div></div>`;
+  } else if (activeDocumentMode === "pdf") {
+    content = `<iframe class="document-preview-frame" title="PDF preview: ${escapeHtml(title)}" src="/api/documents/content?path=${encodeURIComponent(activeDocumentPath)}"></iframe>`;
+  } else if (activeDocumentMode === "office") {
+    content = documentIndex.collabora?.enabled
+      ? `<div class="documents-preview-message"><div class="collabora-document-notice is-ready">
+          <span aria-hidden="true">▤</span><h2>Ready to edit</h2>
+          <p>Open this document in Collabora Online.</p>
+        </div></div>`
+      : `<div class="documents-preview-message"><div class="collabora-document-notice is-warning" role="status">
+          <span aria-hidden="true">⚙</span><h2>Collabora isn’t ready</h2>
+          <p>${escapeHtml(documentIndex.collabora?.message || "Collabora editing is not configured.")}</p>
+          <p>Update the Collabora connection settings to edit this document online.</p>
+          <button class="button button-primary button-small" type="button" data-view="settings">Open Collabora settings</button>
+        </div></div>`;
+  } else if (activeDocumentMode === "collabora") {
+    content = `<iframe class="document-preview-frame collabora-preview-frame" name="collabora-editor-frame" title="Editing ${escapeHtml(title)} in Collabora Online" referrerpolicy="no-referrer" allow="clipboard-read; clipboard-write; fullscreen"></iframe>`;
+  } else if (activeDocumentMode === "collabora-error") {
+    content = `<div class="documents-preview-message"><div class="collabora-document-notice is-error" role="alert">
+        <span aria-hidden="true">⚠</span><h2>Couldn’t open this document in Collabora</h2>
+        <p>${escapeHtml(collaboraOpenError || "The Collabora server could not be reached.")}</p>
+        <p>This launch did not open the editor. Check the connection settings, test the Collabora connection, or retry.</p>
+        <button class="button button-primary button-small" type="button" data-view="settings">Open Collabora settings</button>
+      </div></div>`;
+  }
+  return `<div class="documents-preview-toolbar">
+      <div class="notes-current-title"><span>${escapeHtml(activeDocumentPath.includes("/") ? activeDocumentPath.slice(0, activeDocumentPath.lastIndexOf("/")) : "Documents")}</span><strong>${escapeHtml(title)}</strong></div>
+      <div class="notes-actions">
+        <button class="notes-show-files" type="button" data-toggle-document-browser aria-controls="documents-browser" aria-expanded="${documentBrowserVisible}">☰ Show files</button>
+        ${canEdit && documentIndex.collabora?.enabled && activeDocumentMode !== "collabora" ? `<button class="button button-primary button-small" type="button" data-edit-document>${activeDocumentMode === "collabora-error" ? "Retry in Collabora" : "Edit in Collabora"}</button>` : ""}
+        <a class="text-button" href="/api/documents/download?path=${encodeURIComponent(activeDocumentPath)}" download>↓ Download</a>
+        <button class="notes-collapse-button" type="button" data-close-document aria-label="Close document preview" title="Close preview">×</button>
+      </div>
+    </div>
+    <div class="documents-preview-content">${content}</div>`;
+}
+
+function renderDocumentsWorkspace() {
+  if (documentViewer) {
+    documentViewer.destroy();
+    documentViewer = null;
+  }
+  const currentFolder = documentFolder || "All documents";
+  const editorStatus = documentIndex.collabora?.enabled
+    ? "Collabora editing is available for supported office files."
+    : documentIndex.collabora?.message || "Collabora editing is not configured.";
+  app.innerHTML = `
+    <div class="notes-layout documents-layout ${documentBrowserVisible ? "" : "browser-hidden"}">
+      <button class="notes-browser-backdrop" type="button" data-toggle-document-browser aria-controls="documents-browser" aria-label="Close document browser"></button>
+      <aside id="documents-browser" class="notes-browser section-card">
+        <span class="notes-browser-grabber" aria-hidden="true"></span>
+        <div class="notes-browser-heading"><strong>Document library</strong><div class="notes-browser-actions"><button class="notes-collapse-button" type="button" data-toggle-document-browser aria-controls="documents-browser" aria-expanded="${documentBrowserVisible}" aria-label="Hide file browser" title="Hide file browser">×</button></div></div>
+        <div class="document-storage-summary"><strong>${formatBytes(documentIndex.storage?.directoryBytes || 0)} stored</strong><span>${formatBytes(documentIndex.storage?.diskFreeBytes || 0)} free on volume</span></div>
+        <div class="documents-browser-actions">
+          <button class="button button-primary button-small" type="button" data-browse-documents>↑ Upload files</button>
+          <form class="note-create-form" data-create-document-folder-form><input name="name" aria-label="New folder name" placeholder="New folder name" required maxlength="100"><button class="button button-quiet button-small" type="submit">＋ Folder</button></form>
+          <input id="document-upload-input" class="document-upload-input" type="file" multiple>
+          <p class="file-converter-help">Files up to 100 MB each. Drop files here to upload. ${escapeHtml(editorStatus)}</p>
+        </div>
+        <div class="notes-folder-navigation">
+          <button class="notes-parent-button" type="button" ${documentFolder ? `data-open-document-folder="${escapeHtml(documentFolder.includes("/") ? documentFolder.slice(0, documentFolder.lastIndexOf("/")) : "")}"` : "disabled"} aria-label="Go to parent folder">← Back</button>
+          <nav class="notes-breadcrumbs" aria-label="Current document folder">${renderDocumentBreadcrumbs()}</nav>
+        </div>
+        <div id="documents-list" class="notes-list" aria-label="Documents and folders">${renderDocumentRows()}</div>
+      </aside>
+      <section class="notes-editor documents-preview section-card">${renderDocumentPreview()}</section>
+      <div class="document-drop-overlay" aria-hidden="true"><span>Drop files to upload</span></div>
+    </div>`;
+  if (activeDocumentMode === "markdown") {
+    documentViewer = window.createNotesViewer(
+      app.querySelector("#document-markdown-preview"),
+      activeDocumentContent
+    );
+  }
+}
+
+async function openDocument(path) {
+  cancelPendingDocumentOpen();
+  const file = documentIndex.files.find((item) => item.path === path);
+  if (!file) return;
+  activeDocumentPath = path;
+  activeDocumentMode = file.preview || (file.canEdit ? "office" : "download");
+  activeDocumentContent = "";
+  collaboraOpenError = "";
+  if (documentViewer) {
+    documentViewer.destroy();
+    documentViewer = null;
+  }
+  if (activeDocumentMode === "markdown") {
+    try {
+      const response = await fetch(`/api/documents/markdown?path=${encodeURIComponent(path)}`);
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || `Markdown request failed with status ${response.status}.`);
+      activeDocumentContent = data.content;
+    } catch (error) {
+      console.error("Could not open the Markdown document.", error);
+      showToast(error.message);
+      return;
+    }
+  }
+  if (window.matchMedia("(max-width: 700px)").matches) documentBrowserVisible = false;
+  renderDocumentsWorkspace();
+}
+
+async function openDocumentInCollabora(path) {
+  cancelPendingDocumentOpen();
+  const file = documentIndex.files.find((item) => item.path === path);
+  if (!file?.canEdit) return;
+  if (!documentIndex.collabora?.enabled) {
+    await openDocument(path);
+    return;
+  }
+  activeDocumentPath = path;
+  activeDocumentMode = "collabora";
+  activeDocumentContent = "";
+  collaboraOpenError = "";
+  if (documentViewer) {
+    documentViewer.destroy();
+    documentViewer = null;
+  }
+  if (window.matchMedia("(max-width: 700px)").matches) documentBrowserVisible = false;
+  renderDocumentsWorkspace();
+  await editDocumentInCollabora();
+}
+
+async function editDocumentInCollabora() {
+  const frame = app.querySelector(".collabora-preview-frame");
+  if (!frame || !activeDocumentPath) return;
+  const button = app.querySelector("[data-edit-document]");
+  if (button) button.disabled = true;
+  collaboraOpenError = "";
+  try {
+    const response = await fetch(`/api/documents/editor?path=${encodeURIComponent(activeDocumentPath)}`);
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || `Collabora request failed with status ${response.status}.`);
+    const actionUrl = new URL(data.actionUrl);
+    actionUrl.searchParams.set("WOPISrc", data.wopiSrc);
+    const form = document.createElement("form");
+    form.method = "post";
+    form.action = actionUrl.toString();
+    form.target = frame.name;
+    form.hidden = true;
+    for (const [name, value] of Object.entries({
+      access_token: data.accessToken,
+      access_token_ttl: String(data.accessTokenTtl)
+    })) {
+      const input = document.createElement("input");
+      input.type = "hidden";
+      input.name = name;
+      input.value = value;
+      form.append(input);
+    }
+    frame.addEventListener("load", () => form.remove(), { once: true });
+    document.body.append(form);
+    form.submit();
+  } catch (error) {
+    console.error("Could not open the document in Collabora.", error);
+    collaboraOpenError = error.message || "The Collabora server could not be reached.";
+    activeDocumentMode = "collabora-error";
+    renderDocumentsWorkspace();
+  } finally {
+    if (button?.isConnected) button.disabled = false;
+  }
+}
+
+async function createDocumentFolder(form) {
+  const name = form.elements.name.value.trim();
+  if (!name || name.includes("/") || name.includes("\\")) {
+    showToast("Enter a folder name without slashes.");
+    return;
+  }
+  const path = joinDocumentPath(documentFolder, name);
+  try {
+    const response = await fetch("/api/documents/folders", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ path })
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || `Folder creation failed with status ${response.status}.`);
+    form.reset();
+    await renderDocuments();
+    showToast("Document folder created.");
+  } catch (error) {
+    console.error("Could not create document folder.", error);
+    showToast(error.message);
+  }
+}
+
+async function uploadDocuments(files) {
+  const selectedFiles = [...files];
+  if (!selectedFiles.length) return;
+  const input = app.querySelector("#document-upload-input");
+  if (input) input.disabled = true;
+  try {
+    for (const file of selectedFiles) {
+      if (file.size > 100 * 1024 * 1024) {
+        throw new Error(`${file.name} is larger than the 100 MB upload limit.`);
+      }
+      const response = await fetch(`/api/documents/upload?path=${encodeURIComponent(documentFolder)}`, {
+        method: "POST",
+        headers: { "X-Fieldnotes-File-Name": encodeURIComponent(file.name) },
+        body: file
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || `Upload failed with status ${response.status}.`);
+    }
+    await renderDocuments();
+    showToast(`${selectedFiles.length} file${selectedFiles.length === 1 ? "" : "s"} uploaded.`);
+  } catch (error) {
+    console.error("Could not upload documents.", error);
+    showToast(error.message);
+  } finally {
+    if (input) {
+      input.disabled = false;
+      input.value = "";
+    }
+  }
+}
+
+async function deleteDocument(path) {
+  const name = documentName(path);
+  if (!await confirmAction("Delete document?", `Permanently delete "${name}"? This cannot be undone.`, "Delete file")) return;
+  try {
+    const response = await fetch(`/api/documents/file?path=${encodeURIComponent(path)}`, { method: "DELETE" });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || `Delete failed with status ${response.status}.`);
+    if (activeDocumentPath === path) {
+      activeDocumentPath = "";
+      activeDocumentMode = "";
+    }
+    await renderDocuments();
+    showToast("Document deleted.");
+  } catch (error) {
+    console.error("Could not delete document.", error);
+    showToast(error.message);
+  }
+}
+
+async function deleteDocumentFolder(path) {
+  const name = documentName(path);
+  if (!await confirmAction("Delete folder?", `Permanently delete "${name}" and everything inside it? This cannot be undone.`, "Delete folder")) return;
+  try {
+    const response = await fetch(`/api/documents/folder?path=${encodeURIComponent(path)}`, { method: "DELETE" });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || `Folder deletion failed with status ${response.status}.`);
+    if (documentFolder === path || documentFolder.startsWith(`${path}/`)) {
+      documentFolder = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
+    }
+    if (activeDocumentPath === path || activeDocumentPath.startsWith(`${path}/`)) {
+      activeDocumentPath = "";
+      activeDocumentMode = "";
+    }
+    await renderDocuments();
+    showToast("Document folder deleted.");
+  } catch (error) {
+    console.error("Could not delete document folder.", error);
+    showToast(error.message);
+  }
 }
 
 function dateKey(date) {
@@ -1864,8 +2229,165 @@ function renderSettings() {
     <section class="section-card theme-settings-card">
       <div class="theme-settings-heading"><div><h2>Theme colors</h2><p>Your choice is saved to your study workspace and applies across devices.</p></div></div>
       <div class="theme-options" role="group" aria-label="Color palettes">${themeOptions}</div>
+    </section>
+    <section class="section-card collabora-settings-card">
+      <div class="section-heading"><div><h2>Collabora Online</h2><p>Configure online editing for supported office documents.</p></div></div>
+      <form id="collabora-settings-form">
+        <fieldset class="collabora-settings-fields" disabled>
+          <label class="collabora-settings-field">Collabora server URL
+            <input class="file-converter-name-input" name="collaboraUrl" type="url" inputmode="url" placeholder="https://office.example.com" autocomplete="url">
+          </label>
+          <label class="collabora-settings-field">WOPI base URL (reachable by Collabora)
+            <input class="file-converter-name-input" name="wopiBaseUrl" type="url" inputmode="url" placeholder="https://fieldnotes.example.com" autocomplete="url">
+          </label>
+          <label class="collabora-settings-field">WOPI secret
+            <input class="file-converter-name-input" name="secret" type="password" minlength="32" maxlength="4096" autocomplete="new-password" placeholder="Enter a random secret (at least 32 characters)">
+          </label>
+          <p class="collabora-settings-help" data-collabora-secret-state>Loading saved secret status…</p>
+          <label class="collabora-settings-checkbox"><input name="clearSecret" type="checkbox"> Clear the saved WOPI secret</label>
+          <p class="collabora-settings-help">Leave the secret field blank to keep the saved secret. Use the same secret in your Collabora configuration.</p>
+          <div class="collabora-settings-actions">
+            <button class="button button-primary" type="submit">Save Collabora settings</button>
+            <button class="button button-quiet" type="button" data-test-collabora-connection>Test connection</button>
+          </div>
+        </fieldset>
+        <p class="collabora-settings-warning">The WOPI secret is stored in this app’s SQLite database. Fieldnotes has no sign-in, so only use these settings on a trusted private network.</p>
+        <p class="collabora-settings-help">Save settings before testing. The test checks the saved Collabora discovery endpoint from this server; it cannot confirm Collabora can reach the WOPI URL.</p>
+        <p class="collabora-settings-status" data-collabora-settings-status role="status" aria-live="polite">Loading Collabora settings…</p>
+        <div class="collabora-test-result" data-collabora-test-result role="status" aria-live="polite" hidden></div>
+      </form>
     </section>`;
   renderDashboardWidgetControls();
+  void loadCollaboraSettings();
+}
+
+async function loadCollaboraSettings() {
+  const form = app.querySelector("#collabora-settings-form");
+  if (!form) return;
+  const status = form.querySelector("[data-collabora-settings-status]");
+  try {
+    const response = await fetch("/api/settings/collabora");
+    const settings = await response.json();
+    if (!response.ok) throw new Error(settings.error || `Settings request failed with status ${response.status}.`);
+    if (
+      typeof settings.collaboraUrl !== "string"
+      || typeof settings.wopiBaseUrl !== "string"
+      || typeof settings.secretConfigured !== "boolean"
+      || typeof settings.enabled !== "boolean"
+      || typeof settings.message !== "string"
+    ) {
+      throw new Error("The server returned Collabora settings in an unexpected format.");
+    }
+    if (!form.isConnected) return;
+    form.querySelector('[name="collaboraUrl"]').value = settings.collaboraUrl;
+    form.querySelector('[name="wopiBaseUrl"]').value = settings.wopiBaseUrl;
+    form.querySelector('[name="secret"]').value = "";
+    form.querySelector('[name="clearSecret"]').checked = false;
+    form.querySelector("[data-collabora-secret-state]").textContent = settings.secretConfigured
+      ? "A WOPI secret is saved."
+      : "No WOPI secret is saved yet.";
+    status.textContent = settings.enabled ? "Collabora is configured and ready for supported documents." : settings.message;
+    status.dataset.error = "false";
+    form.querySelector("fieldset").disabled = false;
+  } catch (error) {
+    console.error("Could not load Collabora settings.", error);
+    if (!form.isConnected) return;
+    status.textContent = error.message;
+    status.dataset.error = "true";
+  }
+}
+
+async function saveCollaboraSettings(form) {
+  const fieldset = form.querySelector("fieldset");
+  const status = form.querySelector("[data-collabora-settings-status]");
+  const submitButton = form.querySelector('button[type="submit"]');
+  fieldset.disabled = true;
+  status.textContent = "Saving Collabora settings…";
+  status.dataset.error = "false";
+  try {
+    const response = await fetch("/api/settings/collabora", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        collaboraUrl: form.querySelector('[name="collaboraUrl"]').value,
+        wopiBaseUrl: form.querySelector('[name="wopiBaseUrl"]').value,
+        secret: form.querySelector('[name="secret"]').value,
+        clearSecret: form.querySelector('[name="clearSecret"]').checked,
+      }),
+    });
+    const settings = await response.json();
+    if (!response.ok) throw new Error(settings.error || `Settings save failed with status ${response.status}.`);
+    form.querySelector('[name="secret"]').value = "";
+    form.querySelector('[name="clearSecret"]').checked = false;
+    form.querySelector("[data-collabora-secret-state]").textContent = settings.secretConfigured
+      ? "A WOPI secret is saved."
+      : "No WOPI secret is saved yet.";
+    status.textContent = settings.enabled
+      ? "Settings saved. Collabora is ready for supported documents."
+      : `Settings saved. ${settings.message}`;
+    showToast("Collabora settings saved.");
+  } catch (error) {
+    console.error("Could not save Collabora settings.", error);
+    status.textContent = error.message;
+    status.dataset.error = "true";
+    showToast(error.message);
+  } finally {
+    if (form.isConnected) {
+      fieldset.disabled = false;
+      submitButton.disabled = false;
+    }
+  }
+}
+
+async function testCollaboraConnection(button) {
+  const result = app.querySelector("[data-collabora-test-result]");
+  if (!result) return;
+  button.disabled = true;
+  result.hidden = false;
+  result.className = "collabora-test-result";
+  result.replaceChildren();
+  const addLine = (text, className = "") => {
+    const line = document.createElement("p");
+    line.textContent = text;
+    if (className) line.className = className;
+    result.append(line);
+  };
+  addLine("Testing the saved Collabora settings…");
+  try {
+    const response = await fetch("/api/settings/collabora/test", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{}",
+    });
+    const settings = await response.json();
+    if (!response.ok) {
+      const error = new Error(settings.error || `Connection test failed with status ${response.status}.`);
+      error.testSettings = settings;
+      throw error;
+    }
+
+    result.replaceChildren();
+    result.classList.add("is-success");
+    addLine("Collabora Online server is reachable.", "collabora-test-result-title");
+    const version = [settings.productVersion, settings.productVersionHash].filter(Boolean).join(" ");
+    addLine(`${settings.productName || "Collabora Online"}${version ? ` ${version}` : ""}`);
+    if (settings.capabilitiesMessage) addLine(settings.capabilitiesMessage);
+    addLine(`URL used by the browser: ${settings.browserUrl}`);
+    addLine(`WOPI URL configured for Collabora: ${settings.wopiBaseUrl || "Not set"}`);
+    addLine(`DOCX editing support: ${settings.supportsDocx ? "Found" : "Not found in discovery"}`);
+    addLine("This test runs from Fieldnotes and does not verify Collabora-to-WOPI connectivity.");
+  } catch (error) {
+    console.error("Collabora connection test failed.", error);
+    result.replaceChildren();
+    result.classList.add("is-error");
+    addLine("Collabora connection test failed.", "collabora-test-result-title");
+    addLine(error.message);
+    const settings = error.testSettings;
+    if (settings?.browserUrl) addLine(`URL used by the browser: ${settings.browserUrl}`);
+    if (settings?.wopiBaseUrl) addLine(`WOPI URL configured for Collabora: ${settings.wopiBaseUrl}`);
+  } finally {
+    if (button.isConnected) button.disabled = false;
+  }
 }
 
 function renderFileConverter() {
@@ -2490,6 +3012,7 @@ document.addEventListener("click", async (event) => {
   }
   const target = event.target.closest("button, a, [data-close-dialog]");
   if (!target) return;
+  if (!target.hasAttribute("data-open-document")) cancelPendingDocumentOpen();
   if (target.id === "mobile-nav-toggle") {
     setMobileNavOpen(target.getAttribute("aria-expanded") !== "true");
     return;
@@ -2528,6 +3051,10 @@ document.addEventListener("click", async (event) => {
   if (target.hasAttribute("data-reset-dashboard-layout")) {
     workspace.dashboardLayout = cloneDashboardLayout();
     if (await saveDashboardLayout(true)) showToast("Dashboard layout reset.");
+    return;
+  }
+  if (target.hasAttribute("data-test-collabora-connection")) {
+    await testCollaboraConnection(target);
     return;
   }
   if (target.hasAttribute("data-retry-dashboard-week")) {
@@ -2575,6 +3102,84 @@ document.addEventListener("click", async (event) => {
     if (eventId && await confirmAction("Delete calendar event?", "Delete this event and all its weekly occurrences? This cannot be undone.", "Delete event")) {
       await deleteCalendarEvent(eventId);
     }
+    return;
+  }
+  if (target.hasAttribute("data-retry-documents")) {
+    await renderDocuments();
+    return;
+  }
+  if (target.hasAttribute("data-browse-documents")) {
+    app.querySelector("#document-upload-input")?.click();
+    return;
+  }
+  if (target.hasAttribute("data-open-linked-notes")) {
+    currentNoteFolder = "";
+    resetNoteSearch();
+    await setPage("notes");
+    return;
+  }
+  if (target.dataset.openDocumentFolder !== undefined) {
+    documentFolder = target.dataset.openDocumentFolder;
+    activeDocumentPath = "";
+    activeDocumentMode = "";
+    if (documentViewer) {
+      documentViewer.destroy();
+      documentViewer = null;
+    }
+    await renderDocuments();
+    return;
+  }
+  if (target.dataset.openDocument) {
+    const path = target.dataset.openDocument;
+    const file = documentIndex.files.find((item) => item.path === path);
+    if (file?.canEdit && documentIndex.collabora?.enabled && event.detail > 0) {
+      if (event.detail >= 2) {
+        cancelPendingDocumentOpen();
+        await openDocumentInCollabora(path);
+      } else {
+        cancelPendingDocumentOpen();
+        pendingDocumentOpenPath = path;
+        documentOpenTimer = setTimeout(() => {
+          const pendingPath = pendingDocumentOpenPath;
+          cancelPendingDocumentOpen();
+          if (page === "documents" && pendingPath) void openDocument(pendingPath);
+        }, 250);
+      }
+    } else {
+      cancelPendingDocumentOpen();
+      await openDocument(path);
+    }
+    return;
+  }
+  if (target.hasAttribute("data-edit-document")) {
+    await openDocumentInCollabora(activeDocumentPath);
+    return;
+  }
+  if (target.hasAttribute("data-delete-document")) {
+    await deleteDocument(target.dataset.deleteDocument);
+    return;
+  }
+  if (target.hasAttribute("data-delete-document-folder")) {
+    await deleteDocumentFolder(target.dataset.deleteDocumentFolder);
+    return;
+  }
+  if (target.hasAttribute("data-toggle-document-browser")) {
+    documentBrowserVisible = !documentBrowserVisible;
+    const layout = app.querySelector(".documents-layout");
+    layout?.classList.toggle("browser-hidden", !documentBrowserVisible);
+    app.querySelectorAll("[data-toggle-document-browser]").forEach((button) => {
+      button.setAttribute("aria-expanded", String(documentBrowserVisible));
+    });
+    return;
+  }
+  if (target.hasAttribute("data-close-document")) {
+    activeDocumentPath = "";
+    activeDocumentMode = "";
+    if (documentViewer) {
+      documentViewer.destroy();
+      documentViewer = null;
+    }
+    renderDocumentsWorkspace();
     return;
   }
   if (target.dataset.openNoteFolder !== undefined) {
@@ -2845,6 +3450,11 @@ document.addEventListener("click", async (event) => {
 });
 
 document.addEventListener("submit", async (event) => {
+  if (event.target.matches("#collabora-settings-form")) {
+    event.preventDefault();
+    await saveCollaboraSettings(event.target);
+    return;
+  }
   if (event.target.matches("#quiz-edit-form")) {
     event.preventDefault();
     await saveQuizEdits(event.target);
@@ -2866,6 +3476,11 @@ document.addEventListener("submit", async (event) => {
   if (event.target.matches("[data-create-note-form]")) {
     event.preventDefault();
     await createNoteFile(event.target);
+    return;
+  }
+  if (event.target.matches("[data-create-document-folder-form]")) {
+    event.preventDefault();
+    await createDocumentFolder(event.target);
   }
 });
 
@@ -2963,6 +3578,10 @@ document.querySelector("#assignment-form").addEventListener("submit", async (eve
 });
 
 document.addEventListener("change", async (event) => {
+  if (event.target.matches("#document-upload-input")) {
+    await uploadDocuments(event.target.files || []);
+    return;
+  }
   if (event.target.matches("#image-files-input")) {
     selectedImageFiles.push(...Array.from(event.target.files || []));
     event.target.value = "";
@@ -3045,6 +3664,48 @@ document.addEventListener("change", async (event) => {
   const file = event.target.files?.[0];
   document.querySelector("#quiz-file-name").textContent = file?.name || "No .quiz file selected";
   document.querySelector("#quiz-import-confirm").disabled = !file;
+});
+
+function documentDropLayout(event) {
+  const layout = app.querySelector(".documents-layout");
+  return page === "documents"
+    && layout
+    && event.target instanceof Node
+    && layout.contains(event.target)
+    && event.dataTransfer
+    && Array.from(event.dataTransfer.types).includes("Files")
+    ? layout
+    : null;
+}
+
+document.addEventListener("dragenter", (event) => {
+  const layout = documentDropLayout(event);
+  if (!layout) return;
+  event.preventDefault();
+  documentDragDepth += 1;
+  layout.classList.add("dragging-files");
+});
+
+document.addEventListener("dragover", (event) => {
+  if (!documentDropLayout(event)) return;
+  event.preventDefault();
+  event.dataTransfer.dropEffect = "copy";
+});
+
+document.addEventListener("dragleave", (event) => {
+  const layout = app.querySelector(".documents-layout");
+  if (page !== "documents" || !layout || !(event.target instanceof Node) || !layout.contains(event.target)) return;
+  documentDragDepth = Math.max(0, documentDragDepth - 1);
+  if (documentDragDepth === 0) layout.classList.remove("dragging-files");
+});
+
+document.addEventListener("drop", (event) => {
+  const layout = documentDropLayout(event);
+  if (!layout) return;
+  event.preventDefault();
+  documentDragDepth = 0;
+  layout.classList.remove("dragging-files");
+  void uploadDocuments(event.dataTransfer.files);
 });
 
 async function initialize() {
