@@ -2759,14 +2759,16 @@ function renderQuizStudyResults() {
   list.innerHTML = results.map((item) => {
     const isFolder = item.type === "folder";
     const isNote = item.type === "note" || (query && quizStudyTab === "notes");
+    const noteClass = quizStudyTab === "notes" ? classForNotesFolder(item.path.split("/")[0]) : null;
     const label = item.detail || (isNote ? item.path : `${formatBytes(item.size)} · ${item.extension || "file"}`);
     const matches = query && isNote
       ? (item.matches || []).map((match) => `<small>Line ${match.line}: ${escapeHtml(match.text)}</small>`).join("")
       : "";
+    const classStyle = noteClass ? ` style="--course-color:${classColor(noteClass)}"` : "";
     const attributes = isFolder
       ? `data-quiz-study-folder="${escapeHtml(item.path)}"`
       : `data-quiz-study-open="${isNote ? "note" : "document"}" data-quiz-study-path="${escapeHtml(item.path)}"`;
-    return `<button class="quiz-study-result ${isFolder ? "is-folder" : ""}" type="button" role="listitem" ${attributes}>
+    return `<button class="quiz-study-result ${isFolder ? "is-folder" : ""}${noteClass ? " is-class-note" : ""}" type="button" role="listitem"${classStyle} ${attributes}>
       <span class="quiz-study-result-icon" aria-hidden="true">${isFolder ? "▰" : isNote ? "▤" : item.extension === ".pdf" ? "▧" : "▤"}</span>
       <span class="quiz-study-result-copy"><strong>${escapeHtml(item.name)}</strong><small>${escapeHtml(label)}</small>${matches}</span>
       ${isFolder ? `<span class="quiz-study-result-arrow" aria-hidden="true">›</span>` : ""}
