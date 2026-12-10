@@ -1,8 +1,7 @@
 services:
   study:
-    build:
-      context: .
-      dockerfile: backend/Dockerfile
+    image: gavin1593/fieldnotes:latest
+    pull_policy: always
     ports:
       - "8080:8000"
     environment:

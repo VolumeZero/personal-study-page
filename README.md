@@ -9,11 +9,20 @@ Made with GPT-6 Luna.
 
 ### Start the app
 
+The Docker image is published to Docker Hub as `gavin1593/fieldnotes:latest`
+when changes are pushed to `main`. Wait for the GitHub Actions publish workflow
+to succeed before installing or updating. If the Docker Hub repository is
+private, log in on the Docker host with `docker login` first.
+
 From the project directory, run:
 
 ```sh
-docker compose up -d --build
+docker compose up -d
 ```
+
+Compose checks Docker Hub for the latest image each time you run this command
+and replaces the container if the image has changed. Workspace data, notes, and
+documents remain in the mounted host directories.
 
 Open [http://localhost:8080](http://localhost:8080). Stop the app with:
 
@@ -185,7 +194,7 @@ bind-mounted into the container at `/notes`.
 
 - Replace the example with the actual host mount path. Ensure the folder exists
   and is writable by the container before running
-  `docker compose up -d --build`.
+  `docker compose up -d`.
 - Use the NAS's normal snapshot or redundancy features to back up notes.
 
 ### Document library
