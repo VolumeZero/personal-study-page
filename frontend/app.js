@@ -1487,13 +1487,25 @@ function getDailyFeaturedQuiz() {
 }
 
 function dashboardWeekDates() {
-  const monday = new Date();
-  monday.setHours(0, 0, 0, 0);
-  monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7));
+  const sunday = new Date();
+  sunday.setHours(0, 0, 0, 0);
+  sunday.setDate(sunday.getDate() - sunday.getDay());
   return Array.from({ length: 7 }, (_, index) => {
-    const date = new Date(monday);
-    date.setDate(monday.getDate() + index);
+    const date = new Date(sunday);
+    date.setDate(sunday.getDate() + index);
     return date;
+  });
+}
+
+function scrollDashboardWeekToToday(container) {
+  if (!window.matchMedia("(max-width: 700px)").matches) return;
+  requestAnimationFrame(() => {
+    if (!container.isConnected) return;
+    const today = container.querySelector(".dashboard-week-day.is-today");
+    if (!today) return;
+    const containerLeft = container.getBoundingClientRect().left;
+    const paddingLeft = Number.parseFloat(getComputedStyle(container).paddingLeft) || 0;
+    container.scrollLeft += today.getBoundingClientRect().left - containerLeft - paddingLeft;
   });
 }
 
@@ -1545,7 +1557,10 @@ async function loadDashboardWeek() {
     if (!data || !Array.isArray(data.events)) throw new Error("The server returned an invalid weekly schedule.");
     if (requestId !== dashboardWeekRequestId || page !== "dashboard") return;
     const container = app.querySelector("[data-dashboard-week-content]");
-    if (container) container.innerHTML = renderDashboardWeek(data.events);
+    if (container) {
+      container.innerHTML = renderDashboardWeek(data.events);
+      scrollDashboardWeekToToday(container);
+    }
   } catch (error) {
     if (requestId !== dashboardWeekRequestId || page !== "dashboard") return;
     console.error("Could not load the dashboard weekly schedule.", error);
