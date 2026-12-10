@@ -90,7 +90,7 @@ let quizStudyDirectoryResults = { notes: [], documents: [] };
 let quizStudyFolders = { notes: "", documents: "" };
 let quizStudySearchError = "";
 let quizStudyViewer = null;
-let quizStudyDocumentPath = "";
+let quizStudyReference = null;
 let notesIndex = { folders: [], files: [] };
 let currentNoteFolder = "";
 let activeNotePath = "";
@@ -505,9 +505,10 @@ function sortedAssignments() {
 
 async function setPage(nextPage, openNotePath = "", saveQuizProgress = true) {
   if (page === "notes" && nextPage !== "notes" && !await saveActiveNote()) return;
-  if (saveQuizProgress && page === "quiz-run" && nextPage !== "quiz-run" && nextPage !== "quiz-results") {
-    if (!await saveActiveQuizProgress()) return;
+  if (page === "quiz-run" && nextPage !== "quiz-run") {
+    if (saveQuizProgress && nextPage !== "quiz-results" && !await saveActiveQuizProgress()) return;
     closeQuizStudyPanel();
+    resetQuizStudyState();
   }
   if (page === "documents" && nextPage !== "documents") cancelPendingDocumentOpen();
   if (page === "notes" && nextPage !== "notes" && noteEditor) {
@@ -2949,7 +2950,6 @@ function clearQuizStudyViewer() {
     quizStudyViewer.destroy();
     quizStudyViewer = null;
   }
-  quizStudyDocumentPath = "";
 }
 
 function closeQuizStudyPanel() {
@@ -2957,6 +2957,21 @@ function closeQuizStudyPanel() {
   dialog?.classList.remove("is-previewing");
   if (dialog?.open) dialog.close();
   clearQuizStudyViewer();
+}
+
+function resetQuizStudyState() {
+  clearTimeout(quizStudySearchTimer);
+  quizStudySearchTimer = null;
+  quizStudySearchRequestId += 1;
+  quizStudyBrowseRequestId += 1;
+  quizStudyViewRequestId += 1;
+  quizStudyQuery = "";
+  quizStudyTab = "notes";
+  quizStudySearchResults = { notes: [], documents: [] };
+  quizStudyDirectoryResults = { notes: [], documents: [] };
+  quizStudyFolders = { notes: "", documents: "" };
+  quizStudySearchError = "";
+  quizStudyReference = null;
 }
 
 function setQuizStudyPreviewMode(isPreviewing) {
@@ -3005,6 +3020,7 @@ async function searchQuizStudyReferences() {
 async function openQuizStudyReference(type, path) {
   const preview = app.querySelector("[data-quiz-study-preview]");
   if (!preview) return;
+  quizStudyReference = { type, path };
   setQuizStudyPreviewMode(true);
   const requestId = ++quizStudyViewRequestId;
   clearQuizStudyViewer();
@@ -3063,7 +3079,6 @@ async function openQuizStudyReference(type, path) {
       frame.addEventListener("load", () => form.remove(), { once: true });
       document.body.append(form);
       form.submit();
-      quizStudyDocumentPath = path;
       return;
     }
     throw new Error("This reference type can’t be previewed.");
@@ -3454,7 +3469,8 @@ document.addEventListener("click", async (event) => {
     setQuizStudyPreviewMode(false);
     dialog?.showModal();
     app.querySelector("#quiz-study-search")?.focus();
-    if (quizStudyQuery.trim()) void searchQuizStudyReferences();
+    if (quizStudyReference) void openQuizStudyReference(quizStudyReference.type, quizStudyReference.path);
+    else if (quizStudyQuery.trim()) void searchQuizStudyReferences();
     else void browseQuizStudyDirectory();
     return;
   }
