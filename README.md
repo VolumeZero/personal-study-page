@@ -14,7 +14,25 @@ when changes are pushed to `main`. Wait for the GitHub Actions publish workflow
 to succeed before installing or updating. If the Docker Hub repository is
 private, log in on the Docker host with `docker login` first.
 
-From the project directory, run:
+The repository ignores `docker-compose.yml` so each installation can keep its
+own configuration. For a standard install, create a local `docker-compose.yml`
+in the project directory with this configuration:
+
+```yaml
+services:
+  study:
+    image: gavin1593/fieldnotes:latest
+    pull_policy: always
+    ports:
+      - "8080:8000"
+    volumes:
+      - ./data:/data
+      - ${NOTES_DIR:-./notes}:/notes
+      - ${DOCUMENTS_DIR:-./documents}:/documents
+    restart: unless-stopped
+```
+
+From the project directory, start the app:
 
 ```sh
 docker compose up -d
@@ -186,7 +204,7 @@ bind-mounted into the container at `/notes`.
 - The `notes/` folder is ignored by Git so personal notes are not committed.
 - To use a NAS, mount its share on the Docker host and set `NOTES_DIR` to the
   mounted folder before starting Compose. For example, add this to a `.env` file
-  beside `docker-compose.yml`:
+  beside your local `docker-compose.yml`:
 
   ```env
   NOTES_DIR=/mnt/nas/study-notes

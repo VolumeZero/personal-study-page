@@ -2,6 +2,7 @@
 /notes/
 /documents/
 .env
+docker-compose.yml
 /node_modules/
 __pycache__/
 /frontend/notes-editor.bundle.js

@@ -9,7 +9,7 @@ RUN npm run build:notes-editor
 FROM python:3.13-alpine
 
 RUN apk add --no-cache libreoffice-writer ttf-liberation
-RUN pip install --no-cache-dir 'Pillow>=11,<13'
+RUN pip install --no-cache-dir 'Pillow==13.0.0'
 
 WORKDIR /app
 ENV PYTHONDONTWRITEBYTECODE=1
