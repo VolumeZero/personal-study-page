@@ -13,7 +13,7 @@ RUN pip install --no-cache-dir 'Pillow>=11,<13'
 
 WORKDIR /app
 ENV PYTHONDONTWRITEBYTECODE=1
-COPY backend/server.py backend/default_quiz.py ./backend/
+COPY backend/server.py ./backend/
 COPY AI.md ./AI.md
 COPY frontend ./frontend
 COPY --from=frontend-build /build/frontend/notes-editor.bundle.js ./frontend/notes-editor.bundle.js

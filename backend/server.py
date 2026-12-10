@@ -27,12 +27,11 @@ from urllib.parse import parse_qs, unquote_to_bytes, urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from default_quiz import DEFAULT_QUIZ
-
 WEB_ROOT = Path(__file__).resolve().parent.parent / "frontend"
 AI_INSTRUCTIONS_PATH = WEB_ROOT.parent / "AI.md"
 DATABASE_PATH = Path(os.environ.get("DATABASE_PATH", "/data/fieldnotes.sqlite3"))
 NOTES_ROOT = Path(os.environ.get("NOTES_PATH", "/notes")).resolve()
+LEGACY_DEFAULT_CLASS_ID = "ict-networking"
 VAPID_PRIVATE_KEY_PATH = Path(
     os.environ.get("VAPID_PRIVATE_KEY_PATH", str(DATABASE_PATH.parent / "vapid_private.pem"))
 )
@@ -626,22 +625,36 @@ def initialize_database():
                 connection.execute(
                     "ALTER TABLE assignments ADD COLUMN link TEXT NOT NULL DEFAULT ''"
                 )
+        with connection:
+            connection.execute(
+                "DELETE FROM classes WHERE id = ?",
+                (LEGACY_DEFAULT_CLASS_ID,),
+            )
         seeded_default_quiz = connection.execute(
             "SELECT 1 FROM app_metadata WHERE name = ?",
             ("default_cabling_quiz_seeded",),
         ).fetchone()
-        if not seeded_default_quiz:
+        if seeded_default_quiz:
             with connection:
                 connection.execute(
-                    "INSERT OR IGNORE INTO quizzes (id, data) VALUES (?, ?)",
-                    (
-                        DEFAULT_QUIZ["id"],
-                        json.dumps(DEFAULT_QUIZ, ensure_ascii=False),
-                    ),
+                    "DELETE FROM quiz_classes WHERE quiz_id = ?",
+                    ("cabling-safety-2026",),
                 )
                 connection.execute(
-                    "INSERT INTO app_metadata (name, value) VALUES (?, ?)",
-                    ("default_cabling_quiz_seeded", "1"),
+                    "DELETE FROM quiz_best_results WHERE quiz_id = ?",
+                    ("cabling-safety-2026",),
+                )
+                connection.execute(
+                    "DELETE FROM paused_quiz_runs WHERE quiz_id = ?",
+                    ("cabling-safety-2026",),
+                )
+                connection.execute(
+                    "DELETE FROM quizzes WHERE id = ?",
+                    ("cabling-safety-2026",),
+                )
+                connection.execute(
+                    "DELETE FROM app_metadata WHERE name = ?",
+                    ("default_cabling_quiz_seeded",),
                 )
         with connection:
             connection.execute(
@@ -737,6 +750,34 @@ def required_text(value, field, allow_empty=False):
     if not isinstance(value, str) or (not allow_empty and not value.strip()):
         raise ValueError(f"{field} must be a non-empty string.")
     return value
+
+
+def remove_legacy_default_class(data):
+    if not isinstance(data, dict):
+        return
+    classes = data.get("classes")
+    if not isinstance(classes, list) or not any(
+        isinstance(item, dict) and item.get("id") == LEGACY_DEFAULT_CLASS_ID
+        for item in classes
+    ):
+        return
+    data["classes"] = [
+        item for item in classes
+        if not isinstance(item, dict) or item.get("id") != LEGACY_DEFAULT_CLASS_ID
+    ]
+    assignments = data.get("assignments")
+    if isinstance(assignments, list):
+        data["assignments"] = [
+            item for item in assignments
+            if not isinstance(item, dict) or item.get("classId") != LEGACY_DEFAULT_CLASS_ID
+        ]
+    quiz_classes = data.get("quizClasses")
+    if isinstance(quiz_classes, dict):
+        data["quizClasses"] = {
+            quiz_id: class_id
+            for quiz_id, class_id in quiz_classes.items()
+            if class_id != LEGACY_DEFAULT_CLASS_ID
+        }
 
 
 def validate_workspace(data):
@@ -2374,6 +2415,7 @@ class FieldnotesHandler(SimpleHTTPRequestHandler):
 
         try:
             data = json.loads(self.rfile.read(content_length))
+            remove_legacy_default_class(data)
             validate_workspace(data)
         except (json.JSONDecodeError, UnicodeDecodeError, ValueError) as error:
             self.send_json(400, {"error": str(error)})

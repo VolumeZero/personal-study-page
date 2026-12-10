@@ -1,4 +1,5 @@
 const LEGACY_STORAGE_KEY = "fieldnotes-workspace-v1";
+const LEGACY_DEFAULT_CLASS_ID = "ict-networking";
 const THEME_STORAGE_KEY = "fieldnotes-theme";
 const PAUSED_QUIZZES_STORAGE_KEY = "fieldnotes-paused-quizzes";
 const QUIZ_DRAFTS_STORAGE_KEY = "fieldnotes-quiz-drafts";
@@ -255,6 +256,11 @@ function readLegacyWorkspace() {
       data.quizDrafts ??= [];
       data.pausedQuizRuns ??= {};
       data.theme ??= "network";
+      data.classes = data.classes.filter((item) => item?.id !== LEGACY_DEFAULT_CLASS_ID);
+      data.assignments = data.assignments.filter((item) => item?.classId !== LEGACY_DEFAULT_CLASS_ID);
+      for (const [quizId, classId] of Object.entries(data.quizClasses)) {
+        if (classId === LEGACY_DEFAULT_CLASS_ID) delete data.quizClasses[quizId];
+      }
       data.mobileNavSide ??= "right";
       return data;
     }
@@ -277,7 +283,7 @@ async function loadWorkspace() {
     workspace = {
       ...savedWorkspace,
       ...(readLegacyWorkspace() ?? {
-      classes: [{ id: "ict-networking", name: "ICT / Networking", instructor: "", details: "Cabling, networking & infrastructure", color: CLASS_COLORS[0] }],
+      classes: [],
       assignments: [],
       quizzes: [],
       quizClasses: {},
