@@ -4,8 +4,6 @@ services:
     pull_policy: always
     ports:
       - "8080:8000"
-    environment:
-      DOCUMENTS_PATH: /documents
     volumes:
       - ./data:/data
       - ${NOTES_DIR:-./notes}:/notes
