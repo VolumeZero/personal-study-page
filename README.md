@@ -1,151 +1,189 @@
 # Fieldnotes Study Workspace
 
-A small class organizer and quiz practice app for ICT / Networking. It runs in a
-Docker container with a lightweight Python server and SQLite database.
+Fieldnotes is a class organizer and quiz practice app for students. It
+runs in Docker with a lightweight Python server and SQLite database.
 
-## Run with Docker Compose
+Made with GPT-6 Luna.
 
-From this directory:
+## Get started
+
+### Start the app
+
+From the project directory, run:
 
 ```sh
 docker compose up -d --build
 ```
 
-Open [http://localhost:8080](http://localhost:8080). Stop it with:
+Open [http://localhost:8080](http://localhost:8080). Stop the app with:
 
 ```sh
 docker compose down
 ```
 
-Fieldnotes can be installed from a supported browser and caches its app shell for
-offline startup. Workspace data and all API actions still require a connection;
-private data is not cached by the service worker. For devices other than the
-Docker host, use HTTPS (for example, through a reverse proxy) to enable PWA
-installation and service workers. On iOS, use Safari’s Share menu and choose
-“Add to Home Screen.”
+### Install as a PWA
 
-## What’s included
+Fieldnotes can be installed from a supported browser and caches its app shell for
+offline startup. Workspace data and API actions still require a connection;
+private data is not cached by the service worker.
+
+- Use HTTPS (for example, through a reverse proxy) on devices other than the
+  Docker host to enable PWA installation and service workers.
+- On iOS, open Fieldnotes in Safari, tap Share, and choose **Add to Home Screen**.
+
+## Features
+
+### Classes and assignments
 
 - Add, edit, and organize classes.
-- Track assignments, due dates, and completion.
-- View assignments grouped by class in the Assignments tab.
-- Add optional notes and school website links to assignments; edit them later.
-- View assignment due dates and class events in a month calendar.
-- Add timed lectures, labs, exams, and other events; set events to repeat weekly.
-- Assign each class a color so its events are easy to tell apart.
-- Practice the built-in cabling safety quiz, which is stored in SQLite.
-- Shuffle multiple-choice choices for each practice attempt; paused quizzes keep their choice order when resumed.
-- Import other quizzes as `.quiz` packages, assign them to a class on import, and change that class later.
-- Edit quiz titles, question wording, options, answers, AI footnotes, and review notes in Quiz Lab; questions can be added or removed.
-- Convert DOCX documents or combine up to 20 JPG, PNG, GIF, WebP, BMP, or TIFF images into a multi-page PDF from File converter; add images in batches, reorder pages with touch-friendly controls (100 MB total), choose a PDF name, and run conversion locally in the app container.
-- Best quiz results are saved in SQLite and can be reviewed from each quiz card after completing a practice run.
-- Filter quizzes by class, delete individual quizzes, or delete all quizzes assigned to a class.
-- Deleting a class also removes its assignments, calendar events, and assigned quizzes.
-- The overview features a stable daily quiz pick from the quiz library.
-- The overview class summary counts open assignments, assignments due today, and assignments due this week.
-- Customize the overview grid in Settings by showing, hiding, reordering, and resizing widgets for a weekly schedule, pinned notes, assignments, classes, and quick actions.
-- Pin Markdown notes from the Notes browser for one-click access from the overview.
-- Export any quiz as an individual `.quiz` package from its quiz card.
-- Save an in-progress quiz and resume it later from Quiz Lab; progress is saved in SQLite.
-- Create quizzes manually, save incomplete quiz drafts, and finish them later from Quiz Lab; drafts are saved in SQLite.
-- Choose from 15 color palettes in Settings; your selection is saved in SQLite and follows your workspace across devices.
-- Open mobile navigation from the top bar and choose whether its drawer opens on the left or right in Settings.
-- View server uptime, disk usage for the app data volume, and SQLite database size in the navigation sidebar.
-- Write and preview Markdown notes in folders, stored as ordinary `.md` files. Export any note as a `.md` file. Paste images into a note, resize them by dragging their corners, and keep the image files stored with the notes.
+- Assign colors to classes for easier recognition in the calendar and notes.
+- Track assignment due dates and completion.
+- View assignments grouped by class.
+- Add optional notes and school website links to assignments, and edit them later.
+- Deleting a class also removes its assignments, calendar events, and assigned
+  quizzes.
+
+### Calendar
+
+- View class events and assignment due dates in a month calendar.
+- Add and edit timed lectures, labs, exams, and other events.
+- Set events to repeat weekly, with an optional end date.
+- Use class colors to distinguish calendar events.
+
+### Quiz lab
+
+- Learn how to quickly build quizzes with an AI assistant.
+- Import `.quiz` packages.
+- Assign imported quizzes to a class, and change the class later.
+- Create quizzes manually and save incomplete drafts to finish later.
+- Edit quiz titles, questions, options, answers, AI footnotes, and review notes;
+  add or remove questions.
+- Filter quizzes by class, delete individual quizzes, or delete all quizzes
+  assigned to a class.
+- Export a quiz as an individual `.quiz` package. For sharing or backup purposes.
+- Save and resume in-progress quiz attempts.
+- Review best results from each quiz card.
+
+### Overview and customization
+
+- See a stable daily quiz pick from the quiz library.
+- View class and assignment counts, including open assignments, assignments due
+  today, and assignments due this week.
+- Customize the overview in Settings:
+  - Show or hide widgets.
+  - Reorder and resize widgets.
+  - Choose from the weekly schedule, pinned notes, assignments, classes, and
+    quick actions.
+- Pin Markdown notes for one-click access from the overview.
+
+### Notes
+
+- Write and preview Markdown notes in folders; export notes as `.md` files.
+- Format notes with a toolbar for headings, emphasis, lists, links, quotes, and
+  code.
+- Undo with **Ctrl+Z**, redo with **Ctrl+Y**, and save with **Ctrl+S** (or
+  **Cmd+S** on Mac) or the **Save** button.
+- Paste images into notes, resize them by dragging their corners, and store the
+  image files with the notes.
+- Search all keywords in notes beneath the selected folder, including
+  subfolders.
+- Refresh notes after editing them in another app.
 - Browse and jump between note headings with the desktop outline panel.
-- Classes, assignments, quizzes, quiz drafts, paused quiz progress, theme selection,
-  dashboard layout, pinned notes, and best quiz results are stored in SQLite in
-  the project’s mounted `data/` directory.
+- Creating a class also creates a matching top-level notes folder. Class folders
+  use their assigned class colors; slashes in class names appear as hyphens in
+  folder names.
+- Class names must be unique, ignoring case.
+- Delete notes or folders from the file browser. Deleting a folder permanently
+  deletes everything inside it after confirmation.
 
-The host directory `./data/` is bind-mounted to `/data` in the container. The
-SQLite file is `./data/fieldnotes.sqlite3` on the host and
-`/data/fieldnotes.sqlite3` in the container. Data survives container rebuilds
-and `docker compose down`. Back it up by copying the database file; removing it
-deletes the saved workspace.
+### File converter
 
-On the first launch after this update, saved themes, quiz drafts, and paused quiz
-progress are migrated from this browser into SQLite. The old browser keys are
-removed after the server confirms the migration.
+- Convert DOCX documents to PDF.
+- Combine up to 20 JPG, PNG, GIF, WebP, BMP, or TIFF images into a multi-page
+  PDF.
+- Add images in batches and reorder pages with touch-friendly controls.
+- Upload up to 100 MB total for an image-to-PDF conversion.
+- Choose an output PDF name.
+- Run conversions locally in the app container.
 
-The built-in cabling quiz is added to SQLite automatically if it is not already
-there. Imported quizzes are stored in SQLite, and quiz package images are stored
-on disk under `data/quizzes/`. The entire `data/` directory is already
-bind-mounted to `/data` in Docker, so those images are available on the host at
-`./data/quizzes/`.
+### Settings and server status
 
-To add an image while creating or editing a quiz, use **Choose image from
-device** on the question and enter an accessible image description. The image
-is uploaded into that quiz's `images/` folder and included in `.quiz` exports.
-You can also copy files into the matching folder under `data/quizzes/` (find it
-by the quiz ID prefix) and set the question's `image` field to a path relative
-to `images/`.
+- Choose from 15 color palettes; the selection is saved with the workspace and
+  follows it across devices.
+- Open mobile navigation from the top bar and choose whether the drawer opens
+  on the left or right.
+- View server uptime, disk usage for the app data volume, and SQLite database
+  size in the navigation sidebar.
 
-Open **Calendar** to move between months, see assignment due dates, and add or
-edit class events. Events have a start and end time and can repeat weekly; an
-optional end date limits the repeats. Set a class color from **My classes** to
-use that color for its calendar events.
+## Storage and backups
 
-The code is organized into `frontend/` (HTML, CSS, JavaScript, and bundled quiz
-JSON) and `backend/` (the Python API server and its Dockerfile).
+### SQLite workspace data
 
-## Markdown notes
+Classes, assignments, quizzes, quiz drafts, paused quiz progress, theme
+selection, dashboard layout, pinned notes, and best quiz results are stored in
+SQLite in the project’s mounted `data/` directory.
 
-Open **Notes** in Fieldnotes to create folders and Markdown files. The editor
-formats text inline as you write, with a toolbar for headings, emphasis, lists,
-links, quotes, and code. Press **Ctrl+Z** to undo and **Ctrl+Y** to redo edits.
-Press **Ctrl+S** (or **Cmd+S** on Mac) to save, or use the **Save** button. On
-wide screens, Notes uses the available page width; use
-the close control in the file browser header to expand the editor, then use
-**Show files** in the editor to bring the browser back. The **Refresh** button
-reloads notes after you edit them in another app. Search looks for all entered
-keywords in notes beneath the currently selected folder, including its
-subfolders. Creating a class also creates a matching top-level notes folder;
-class folders use their assigned class colors in the file browser. Slashes in
-class names appear as hyphens in folder names. Class names must be
-unique, ignoring case. Delete notes or folders from the file browser; deleting a folder
-also permanently deletes everything inside it after confirmation. Notes scroll
-areas use a theme-matched custom scrollbar.
+- The host directory `./data/` is bind-mounted to `/data` in the container.
+- The database is `./data/fieldnotes.sqlite3` on the host and
+  `/data/fieldnotes.sqlite3` in the container.
+- Data survives container rebuilds and `docker compose down`.
+- Back up the workspace by copying the database file. Removing it deletes the
+  saved workspace.
+- On first load, an existing browser-local workspace is migrated into SQLite
+  when the server database is empty. After migration, the server database is the
+  source of truth shared by browsers accessing the app.
+- Saved themes, quiz drafts, and paused quiz progress are migrated from the
+  browser into SQLite when needed. The old browser keys are removed after the
+  server confirms the migration.
 
-Notes are stored as ordinary `.md` files in the host folder `./notes/`, bind
-mounted into the container at `/notes`. You can open, copy, back up, and sync
-these files with other Markdown editors or NAS software. The `notes/` folder is
-ignored by Git so your personal notes are not committed with the app.
+### Quiz images
 
-To keep notes on a NAS, mount the NAS share on the Docker host, then set
-`NOTES_DIR` to that mounted folder before starting Compose. For example, add
-this to a `.env` file beside `docker-compose.yml`:
+Imported quizzes are stored in SQLite, and quiz package images are stored under
+`data/quizzes/` on the host (`/data/quizzes/` in Docker).
 
-```env
-NOTES_DIR=/mnt/nas/study-notes
-```
+- In the quiz editor, choose **Choose image from device** and enter an
+  accessible image description.
+- Images are uploaded to that quiz's `images/` folder and included in `.quiz`
+  exports.
+- Alternatively, copy files into the matching folder under `data/quizzes/`
+  (find it by the quiz ID prefix) and set the question's `image` field to a path
+  relative to `images/`.
 
-Replace the example path with the actual mount path on your host. Ensure the
-folder exists and is writable by the container before running
-`docker compose up -d --build`. Back up notes using your NAS’s normal snapshot
-or redundancy features. Keep the app on a trusted network; it has no
-authentication.
+### Markdown note files
 
-On first load, the app migrates an existing browser-local workspace into SQLite
-when the server database is empty. After that, the server database is the source
-of truth and is shared by browsers accessing this app.
+Notes are ordinary `.md` files stored in the host folder `./notes/`, which is
+bind-mounted into the container at `/notes`.
 
-The app does not have authentication. Keep it on a trusted network and do not
+- Open, copy, back up, or sync these files with other Markdown editors or NAS
+  software.
+- The `notes/` folder is ignored by Git so personal notes are not committed.
+- To use a NAS, mount its share on the Docker host and set `NOTES_DIR` to the
+  mounted folder before starting Compose. For example, add this to a `.env` file
+  beside `docker-compose.yml`:
+
+  ```env
+  NOTES_DIR=/mnt/nas/study-notes
+  ```
+
+- Replace the example with the actual host mount path. Ensure the folder exists
+  and is writable by the container before running
+  `docker compose up -d --build`.
+- Use the NAS's normal snapshot or redundancy features to back up notes.
+
+## Security
+
+Fieldnotes does not have authentication. Keep it on a trusted network; do not
 port-forward or otherwise expose it to the public internet.
 
-The quiz PDF did not include an answer key. The included key is inferred from the
-question wording and general cabling knowledge; two course-specific questions are
-marked for self-review. Check the ambiguous ladder-safety item and inferred answers
-against your lecture notes or instructor.
-
-## Create and add an AI-generated quiz
+## Create and import an AI-generated quiz
 
 1. Give your AI the study PDF or notes and the instructions in [AI.md](./AI.md).
-   Ask it to preserve the question order, avoid guessing uncertain answers, and
+   Ask it to preserve question order, avoid guessing uncertain answers, and
    return one valid `quiz.json` object without Markdown fences. For example:
 
    > Follow the attached AI.md instructions to convert this study material into
-   > a Fieldnotes quiz package. Preserve the questions and their order. Mark uncertain
-   > answers for manual review. Return only the quiz.json content.
+   > a Fieldnotes quiz package. Preserve the questions and their order. Mark
+   > uncertain answers for manual review. Return only the quiz.json content.
 
 2. Save the quiz as a `.quiz` package (ZIP archive) with `quiz.json` at the root
    and optional files under `images/`.
@@ -157,20 +195,29 @@ The app validates and saves imported quizzes in SQLite at
 package file can stay anywhere on your device; selecting it in Quiz Lab imports
 it to your workspace.
 
-## Quiz package format
+### Quiz package format
 
-Each `.quiz` file is a ZIP archive with:
+Each `.quiz` file is a ZIP archive containing:
 
-- `quiz.json` (required): a quiz JSON object with a `title` and a non-empty `questions` array.
+- `quiz.json` (required): a quiz JSON object with a `title` and a non-empty
+  `questions` array.
 - `images/` (optional): image files used by quiz questions.
 
-Every question has a `type` (`multiple-choice`, `boolean`, or `short-answer`) and
-`text`. Multiple-choice and boolean questions also have `options`; questions are
-auto-graded with `answer` (a string or array of accepted strings). Set `manualReview`
-to `true` for a question that should be self-graded instead. Optional fields include
-`id`, `category`, `description`, `source`, `explanation`, and `reviewPrompt`.
-For image questions, use `image` (path relative to `images/`) and `imageAlt`
-(required when `image` is present).
+Every question has a `type` (`multiple-choice`, `boolean`, or `short-answer`)
+and `text`.
+
+- Multiple-choice and boolean questions also have `options`.
+- Auto-graded questions use `answer` (a string or an array of accepted strings).
+- Set `manualReview` to `true` for a question that should be self-graded.
+- Optional fields include `id`, `category`, `description`, `source`,
+  `explanation`, and `reviewPrompt`.
+- For image questions, use `image` (a path relative to `images/`) and
+  `imageAlt` (required when `image` is present).
 
 For detailed instructions and a complete example for AI-generated quizzes, see
 [AI.md](./AI.md).
+
+## Project layout
+
+- `frontend/`: HTML, CSS, JavaScript.
+- `backend/`: Python API server and its Dockerfile.
