@@ -1036,6 +1036,13 @@ function renderNotesWorkspace() {
     }).join("")
     : "";
   const normalNoteRows = renderNoteList();
+  const noteItemCount = notesIndex.folders.filter((folder) => {
+    const parent = folder.includes("/") ? folder.slice(0, folder.lastIndexOf("/")) : "";
+    return parent === currentNoteFolder;
+  }).length + notesIndex.files.filter((file) => {
+    const parent = file.path.includes("/") ? file.path.slice(0, file.path.lastIndexOf("/")) : "";
+    return parent === currentNoteFolder;
+  }).length;
   const noteTitle = activeNotePath.split("/").pop()?.replace(/\.md$/i, "") ?? "";
   app.innerHTML = `
     <div class="notes-layout ${noteBrowserVisible ? "" : "browser-hidden"}">
@@ -1043,8 +1050,9 @@ function renderNotesWorkspace() {
       <aside id="notes-browser" class="notes-browser section-card">
         <span class="notes-browser-grabber" aria-hidden="true"></span>
         <div class="notes-browser-heading">
-          <strong>File browser</strong>
+          <strong>Notes</strong>
           <div class="notes-browser-actions">
+            <span class="notes-browser-count">${noteItemCount} ${noteItemCount === 1 ? "item" : "items"}</span>
             <button class="notes-collapse-button" type="button" data-toggle-note-browser aria-controls="notes-browser" aria-expanded="true" aria-label="Hide file browser" title="Hide file browser">×</button>
           </div>
         </div>
@@ -1195,7 +1203,7 @@ function renderNoteList() {
     const classFolderClass = classFolder ? " class-note-folder" : "";
     const classFolderStyle = classFolder ? ` style="--course-color:${classColor(classFolder)}"` : "";
     return `<div class="note-browser-item">
-      <button class="note-list-item note-folder-item${classFolderClass}"${classFolderStyle} data-open-note-folder="${escapeHtml(folder)}"><span aria-hidden="true">▰</span>${escapeHtml(name)}<span class="note-item-arrow">›</span></button>
+      <button class="note-list-item note-folder-item${classFolderClass}"${classFolderStyle} data-open-note-folder="${escapeHtml(folder)}"><span class="note-folder-icon" aria-hidden="true">▰</span><span class="note-list-copy"><strong>${escapeHtml(name)}</strong><small>Folder</small></span><span class="note-item-arrow">›</span></button>
       <button class="icon-button note-delete-button" type="button" data-delete-note-folder="${escapeHtml(folder)}" aria-label="Delete folder ${escapeHtml(name)}" title="Delete folder">×</button>
     </div>`;
   }).join("");
