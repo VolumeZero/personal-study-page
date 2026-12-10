@@ -532,7 +532,7 @@ h1 { margin-bottom: 8px; font-size: clamp(29px, 3.2vw, 39px); line-height: 1.2; 
 .quiz-image-upload { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; }
 .quiz-image-file-input { display: none; }
 .quiz-editor-question [data-remove-quiz-question] { justify-self: start; }
-.note-save-status { color: var(--muted); font: 10px var(--mono); }
+.note-save-status { display: flex; flex: 0 0 60px; width: 60px; min-width: 60px; justify-content: center; color: var(--muted); font: 10px var(--mono); text-align: center; white-space: nowrap; }
 .notes-layout { display: grid; grid-template-columns: minmax(245px, 320px) minmax(0, 1fr); gap: 14px; height: 100%; min-height: 0; }
 .documents-layout { position: relative; }
 .notes-layout.browser-hidden { grid-template-columns: minmax(0, 1fr); }
@@ -584,8 +584,8 @@ h1 { margin-bottom: 8px; font-size: clamp(29px, 3.2vw, 39px); line-height: 1.2; 
 .note-search-result small { color: var(--faint); font: 9px var(--mono); overflow-wrap: anywhere; }
 .note-search-result span { color: #aab8c8; font-size: 10px; line-height: 1.5; overflow-wrap: anywhere; }
 .notes-editor { display: flex; min-width: 0; min-height: 0; flex-direction: column; overflow: hidden; }
-.notes-editor-toolbar { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 13px 16px; border-bottom: 1px solid var(--line); }
-.notes-editor-title-group { display: flex; min-width: 0; align-items: center; gap: 12px; }
+.notes-editor-toolbar { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "title actions" "format format"; align-items: center; gap: 8px 12px; padding: 13px 16px; border-bottom: 1px solid var(--line); }
+.notes-editor-title-group { grid-area: title; display: flex; min-width: 0; align-items: center; gap: 12px; }
 .notes-show-files { display: none; flex: 0 0 auto; padding: 6px 9px; border: 1px solid #34445a; border-radius: 6px; background: #111b2b; color: #c3ceda; cursor: pointer; font-size: 10px; }
 .notes-show-files:hover { border-color: #53647b; color: var(--mint); }
 .notes-layout.browser-hidden .notes-show-files { display: inline-flex; align-items: center; gap: 6px; }
@@ -593,9 +593,12 @@ h1 { margin-bottom: 8px; font-size: clamp(29px, 3.2vw, 39px); line-height: 1.2; 
 .notes-current-title span { overflow: hidden; color: var(--faint); font-size: 9px; text-overflow: ellipsis; white-space: nowrap; }
 .notes-current-title strong { overflow: hidden; color: #dfe7ef; font-size: 12px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
 .notes-actions { display: flex; flex-wrap: wrap; flex: 1; justify-content: flex-end; align-items: center; gap: 4px; }
+.note-document-actions { grid-area: actions; display: flex; min-width: 0; align-items: center; justify-self: end; gap: 4px; white-space: nowrap; }
+.note-formatting-toolbar { grid-area: format; display: flex; min-width: 0; flex-wrap: wrap; align-items: center; gap: 4px; }
 .note-toolbar-button { min-width: 29px; height: 28px; padding: 0 7px; border: 1px solid transparent; border-radius: 5px; background: transparent; color: #c3ceda; cursor: pointer; font-size: 10px; }
 .note-toolbar-button:hover { border-color: #3a475a; background: #1e2b3d; color: var(--mint); }
-.notes-actions .text-button { margin-left: 6px; font-size: 10px; }
+.note-toolbar-button.is-active { border-color: color-mix(in srgb, var(--mint) 68%, var(--line)); background: color-mix(in srgb, var(--mint) 12%, var(--panel)); color: var(--mint); }
+.note-document-actions .text-button { font-size: 10px; }
 .notes-editor-content { display: flex; flex: 1; min-width: 0; min-height: 0; }
 .note-wysiwyg { flex: 1; min-height: 0; height: 100%; overflow: auto; }
 .note-outline { display: none; }
@@ -913,9 +916,9 @@ h1 { margin-bottom: 8px; font-size: clamp(29px, 3.2vw, 39px); line-height: 1.2; 
   .notes-list { flex: 1; min-height: 80px; max-height: none; }
   .note-list-item { min-height: 48px; }
   .notes-editor { min-height: 59vh; }
-  .notes-editor-toolbar { flex-wrap: wrap; align-items: flex-start; padding: 11px 12px; }
-  .notes-editor-title-group { width: 100%; }
-  .notes-actions { width: 100%; justify-content: flex-start; }
+  .notes-editor-toolbar { grid-template-columns: minmax(0, 1fr); grid-template-areas: "title" "format" "actions"; align-items: flex-start; gap: 10px; padding: 11px 12px; }
+  .notes-editor-title-group { width: auto; }
+  .note-document-actions { justify-self: start; }
   .note-wysiwyg { min-height: 59vh; }
   .tiptap-content { min-height: 59vh; padding: 18px 16px; }
   .calendar-toolbar { align-items: flex-start; }

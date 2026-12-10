@@ -1009,6 +1009,10 @@ function renderNotesWorkspace() {
     noteEditor.destroy();
     noteEditor = null;
   }
+  const isAppleKeyboard = /Mac|iPhone|iPad/i.test(navigator.platform ?? "");
+  const modKey = isAppleKeyboard ? "⌘" : "Ctrl";
+  const modAriaKey = isAppleKeyboard ? "Meta" : "Control";
+  const altKey = isAppleKeyboard ? "Option" : "Alt";
   const parentFolder = currentNoteFolder.includes("/")
     ? currentNoteFolder.slice(0, currentNoteFolder.lastIndexOf("/"))
     : "";
@@ -1054,20 +1058,22 @@ function renderNotesWorkspace() {
               <button class="notes-show-files" type="button" data-toggle-note-browser aria-controls="notes-browser" aria-expanded="${noteBrowserVisible}">☰ Show files</button>
               <div class="notes-current-title"><span>${escapeHtml(activeNotePath.includes("/") ? activeNotePath.slice(0, activeNotePath.lastIndexOf("/")) : "Notes")}</span><strong>${escapeHtml(noteTitle)}</strong></div>
             </div>
-            <div class="notes-actions">
-              <button class="note-toolbar-button" type="button" data-note-command="heading1" aria-label="Heading 1">H1</button>
-              <button class="note-toolbar-button" type="button" data-note-command="heading2" aria-label="Heading 2">H2</button>
-              <button class="note-toolbar-button" type="button" data-note-command="bold" aria-label="Bold"><strong>B</strong></button>
-              <button class="note-toolbar-button" type="button" data-note-command="italic" aria-label="Italic"><em>I</em></button>
-              <button class="note-toolbar-button" type="button" data-note-command="strike" aria-label="Strikethrough"><s>S</s></button>
-              <button class="note-toolbar-button" type="button" data-note-command="bulletList" aria-label="Bulleted list">• List</button>
-              <button class="note-toolbar-button" type="button" data-note-command="orderedList" aria-label="Numbered list">1. List</button>
-              <button class="note-toolbar-button" type="button" data-note-command="blockquote" aria-label="Blockquote">Quote</button>
-              <button class="note-toolbar-button" type="button" data-note-command="code" aria-label="Inline code">Code</button>
+            <div class="note-document-actions">
               <button class="text-button" data-export-note>↓ Export note.md</button>
               <button class="text-button" data-refresh-notes>↻ Refresh</button>
-              <button class="text-button" data-save-note>Save</button>
+              <button class="text-button" data-save-note title="Save (${modKey}+S)" aria-keyshortcuts="${modAriaKey}+S">Save</button>
               <span class="note-save-status" id="note-save-status" role="status">Saved</span>
+            </div>
+            <div class="note-formatting-toolbar" role="toolbar" aria-label="Text formatting">
+              <button class="note-toolbar-button" type="button" data-note-command="heading1" aria-label="Heading 1" title="Heading 1 (${modKey}+${altKey}+1)" aria-keyshortcuts="${modAriaKey}+Alt+1">H1</button>
+              <button class="note-toolbar-button" type="button" data-note-command="heading2" aria-label="Heading 2" title="Heading 2 (${modKey}+${altKey}+2)" aria-keyshortcuts="${modAriaKey}+Alt+2">H2</button>
+              <button class="note-toolbar-button" type="button" data-note-command="bold" aria-label="Bold" title="Bold (${modKey}+B)" aria-keyshortcuts="${modAriaKey}+B"><strong>B</strong></button>
+              <button class="note-toolbar-button" type="button" data-note-command="italic" aria-label="Italic" title="Italic (${modKey}+I)" aria-keyshortcuts="${modAriaKey}+I"><em>I</em></button>
+              <button class="note-toolbar-button" type="button" data-note-command="strike" aria-label="Strikethrough" title="Strikethrough (${modKey}+Shift+S)" aria-keyshortcuts="${modAriaKey}+Shift+S"><s>S</s></button>
+              <button class="note-toolbar-button" type="button" data-note-command="bulletList" aria-label="Bulleted list" title="Bulleted list (${modKey}+Shift+8)" aria-keyshortcuts="${modAriaKey}+Shift+8">• List</button>
+              <button class="note-toolbar-button" type="button" data-note-command="orderedList" aria-label="Numbered list" title="Numbered list (${modKey}+Shift+7)" aria-keyshortcuts="${modAriaKey}+Shift+7">1. List</button>
+              <button class="note-toolbar-button" type="button" data-note-command="blockquote" aria-label="Blockquote" title="Blockquote (${modKey}+Shift+B)" aria-keyshortcuts="${modAriaKey}+Shift+B">Quote</button>
+              <button class="note-toolbar-button" type="button" data-note-command="code" aria-label="Inline code" title="Inline code (${modKey}+E)" aria-keyshortcuts="${modAriaKey}+E">Code</button>
             </div>
           </div>
           <div class="notes-editor-content">
@@ -1089,6 +1095,8 @@ function renderNotesWorkspace() {
       clearTimeout(noteSaveTimer);
       noteSaveTimer = setTimeout(() => void saveActiveNote(), 700);
     }, queueNoteImagePaste);
+    noteEditor.on("transaction", updateNoteToolbar);
+    updateNoteToolbar();
     renderNoteOutline();
   }
 }
@@ -1124,6 +1132,27 @@ function runNoteCommand(command) {
     code: () => chain.toggleCode().run()
   };
   actions[command]?.();
+  updateNoteToolbar();
+}
+
+function updateNoteToolbar() {
+  if (!noteEditor) return;
+  const activeCommands = new Map([
+    ["heading1", noteEditor.isActive("heading", { level: 1 })],
+    ["heading2", noteEditor.isActive("heading", { level: 2 })],
+    ["bold", noteEditor.isActive("bold")],
+    ["italic", noteEditor.isActive("italic")],
+    ["strike", noteEditor.isActive("strike")],
+    ["bulletList", noteEditor.isActive("bulletList")],
+    ["orderedList", noteEditor.isActive("orderedList")],
+    ["blockquote", noteEditor.isActive("blockquote")],
+    ["code", noteEditor.isActive("code")]
+  ]);
+  app.querySelectorAll(".note-toolbar-button[data-note-command]").forEach((button) => {
+    const active = activeCommands.get(button.dataset.noteCommand) ?? false;
+    button.classList.toggle("is-active", active);
+    button.setAttribute("aria-pressed", String(active));
+  });
 }
 
 function renderNoteList() {
