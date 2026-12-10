@@ -594,6 +594,17 @@ function renderDocumentBreadcrumbs() {
   return `<button class="notes-breadcrumb" type="button" data-open-document-folder="">All documents</button>${crumbs}`;
 }
 
+function collaboraIsAvailable() {
+  return window.location.protocol === "https:" && documentIndex.collabora?.enabled === true;
+}
+
+function collaboraUnavailableMessage() {
+  if (window.location.protocol !== "https:") {
+    return "Open Fieldnotes over HTTPS to use Collabora. The Collabora server URL and WOPI base URL must also use HTTPS.";
+  }
+  return documentIndex.collabora?.message || "Collabora editing is not configured.";
+}
+
 function renderDocumentRows() {
   const linkedNotes = !documentFolder ? `
     <div class="note-browser-item">
@@ -610,7 +621,7 @@ function renderDocumentRows() {
     </div>`).join("");
   const files = documentIndex.files.map((file) => `
     <div class="note-browser-item">
-      <button class="note-list-item ${activeDocumentPath === file.path ? "selected" : ""}" type="button" data-open-document="${escapeHtml(file.path)}" ${file.canEdit ? `title="${documentIndex.collabora?.enabled ? "Double-click to open in Collabora" : "Collabora is not configured"}"` : ""}>
+      <button class="note-list-item ${activeDocumentPath === file.path ? "selected" : ""}" type="button" data-open-document="${escapeHtml(file.path)}">
         <span class="note-file-icon" aria-hidden="true">${file.preview === "pdf" ? "▧" : file.preview === "markdown" ? "M↓" : "▤"}</span>
         <span class="note-list-copy"><strong>${escapeHtml(file.name)}</strong><small>${formatBytes(file.size)} · ${new Date(file.modified * 1000).toLocaleDateString()}</small></span>
       </button>
@@ -624,27 +635,29 @@ function renderDocumentPreview() {
   if (!activeDocumentPath) {
     return `<div class="note-editor-empty">
       <button class="notes-show-files" type="button" data-toggle-document-browser aria-controls="documents-browser" aria-expanded="${documentBrowserVisible}">☰ Show files</button>
-      <span aria-hidden="true">▧</span><h2>Choose a document</h2><p>PDFs and Markdown files preview here. Supported office files can open in Collabora when configured.</p></div>`;
+      <span aria-hidden="true">▧</span><h2>Choose a document</h2><p>PDFs and Markdown files preview here. Choose a document to see the available options.</p></div>`;
   }
   const title = documentName(activeDocumentPath);
   const file = documentIndex.files.find((item) => item.path === activeDocumentPath);
   const canEdit = Boolean(file?.canEdit);
+  const canUseCollabora = collaboraIsAvailable();
+  const collaboraMessage = collaboraUnavailableMessage();
   let content = `<div class="documents-preview-message"><p>This file type can be stored and downloaded, but does not have an in-app preview.</p></div>`;
   if (activeDocumentMode === "markdown") {
     content = `<div class="notes-editor-content"><div id="document-markdown-preview" class="note-wysiwyg" aria-label="Markdown document preview"></div></div>`;
   } else if (activeDocumentMode === "pdf") {
     content = `<iframe class="document-preview-frame" title="PDF preview: ${escapeHtml(title)}" src="/api/documents/content?path=${encodeURIComponent(activeDocumentPath)}"></iframe>`;
   } else if (activeDocumentMode === "office") {
-    content = documentIndex.collabora?.enabled
+    content = canUseCollabora
       ? `<div class="documents-preview-message"><div class="collabora-document-notice is-ready">
           <span aria-hidden="true">▤</span><h2>Ready to edit</h2>
           <p>Open this document in Collabora Online.</p>
         </div></div>`
       : `<div class="documents-preview-message"><div class="collabora-document-notice is-warning" role="status">
           <span aria-hidden="true">⚙</span><h2>Collabora isn’t ready</h2>
-          <p>${escapeHtml(documentIndex.collabora?.message || "Collabora editing is not configured.")}</p>
-          <p>Update the Collabora connection settings to edit this document online.</p>
-          <button class="button button-primary button-small" type="button" data-view="settings">Open Collabora settings</button>
+          <p>${escapeHtml(collaboraMessage)}</p>
+          <p>${window.location.protocol === "https:" ? "Update the Collabora connection settings to edit this document online." : "Open Fieldnotes through its HTTPS address, then open this document again."}</p>
+          ${window.location.protocol === "https:" ? `<button class="button button-primary button-small" type="button" data-view="settings">Open Collabora settings</button>` : ""}
         </div></div>`;
   } else if (activeDocumentMode === "collabora") {
     content = `<iframe class="document-preview-frame collabora-preview-frame" name="collabora-editor-frame" title="Editing ${escapeHtml(title)} in Collabora Online" referrerpolicy="no-referrer" allow="clipboard-read; clipboard-write; fullscreen"></iframe>`;
@@ -660,7 +673,7 @@ function renderDocumentPreview() {
       <div class="notes-current-title"><span>${escapeHtml(activeDocumentPath.includes("/") ? activeDocumentPath.slice(0, activeDocumentPath.lastIndexOf("/")) : "Documents")}</span><strong>${escapeHtml(title)}</strong></div>
       <div class="notes-actions">
         <button class="notes-show-files" type="button" data-toggle-document-browser aria-controls="documents-browser" aria-expanded="${documentBrowserVisible}">☰ Show files</button>
-        ${canEdit && documentIndex.collabora?.enabled && activeDocumentMode !== "collabora" ? `<button class="button button-primary button-small" type="button" data-edit-document>${activeDocumentMode === "collabora-error" ? "Retry in Collabora" : "Edit in Collabora"}</button>` : ""}
+        ${canEdit && canUseCollabora && activeDocumentMode !== "collabora" ? `<button class="button button-primary button-small" type="button" data-edit-document>${activeDocumentMode === "collabora-error" ? "Retry in Collabora" : "Edit in Collabora"}</button>` : ""}
         <a class="text-button" href="/api/documents/download?path=${encodeURIComponent(activeDocumentPath)}" download>↓ Download</a>
         <button class="notes-collapse-button" type="button" data-close-document aria-label="Close document preview" title="Close preview">×</button>
       </div>
@@ -674,9 +687,6 @@ function renderDocumentsWorkspace() {
     documentViewer = null;
   }
   const currentFolder = documentFolder || "All documents";
-  const editorStatus = documentIndex.collabora?.enabled
-    ? "Collabora editing is available for supported office files."
-    : documentIndex.collabora?.message || "Collabora editing is not configured.";
   app.innerHTML = `
     <div class="notes-layout documents-layout ${documentBrowserVisible ? "" : "browser-hidden"}">
       <button class="notes-browser-backdrop" type="button" data-toggle-document-browser aria-controls="documents-browser" aria-label="Close document browser"></button>
@@ -688,7 +698,7 @@ function renderDocumentsWorkspace() {
           <button class="button button-primary button-small" type="button" data-browse-documents>↑ Upload files</button>
           <form class="note-create-form" data-create-document-folder-form><input name="name" aria-label="New folder name" placeholder="New folder name" required maxlength="100"><button class="button button-quiet button-small" type="submit">＋ Folder</button></form>
           <input id="document-upload-input" class="document-upload-input" type="file" multiple>
-          <p class="file-converter-help">Files up to 100 MB each. Drop files here to upload. ${escapeHtml(editorStatus)}</p>
+          <p class="file-converter-help">Files up to 100 MB each. Drop files here to upload.</p>
         </div>
         <div class="notes-folder-navigation">
           <button class="notes-parent-button" type="button" ${documentFolder ? `data-open-document-folder="${escapeHtml(documentFolder.includes("/") ? documentFolder.slice(0, documentFolder.lastIndexOf("/")) : "")}"` : "disabled"} aria-label="Go to parent folder">← Back</button>
@@ -739,7 +749,7 @@ async function openDocumentInCollabora(path) {
   cancelPendingDocumentOpen();
   const file = documentIndex.files.find((item) => item.path === path);
   if (!file?.canEdit) return;
-  if (!documentIndex.collabora?.enabled) {
+  if (!collaboraIsAvailable()) {
     await openDocument(path);
     return;
   }
@@ -2302,6 +2312,7 @@ function renderSettings() {
     </section>
     <section class="section-card collabora-settings-card">
       <div class="section-heading"><div><h2>Collabora Online</h2><p>Configure online editing for supported office documents.</p></div></div>
+      <p class="collabora-settings-warning"${window.location.protocol === "https:" ? " hidden" : ""}>Collabora is unavailable over HTTP. Open Fieldnotes using HTTPS to edit documents. Both the Collabora server URL and WOPI base URL must use HTTPS.</p>
       <form id="collabora-settings-form">
         <fieldset class="collabora-settings-fields" disabled>
           <label class="collabora-settings-field">Collabora server URL
@@ -2322,7 +2333,7 @@ function renderSettings() {
           </div>
         </fieldset>
         <p class="collabora-settings-warning">The WOPI secret is stored in this app’s SQLite database. Fieldnotes has no sign-in, so only use these settings on a trusted private network.</p>
-        <p class="collabora-settings-help">Save settings before testing. The test checks the saved Collabora discovery endpoint from this server; it cannot confirm Collabora can reach the WOPI URL.</p>
+        <p class="collabora-settings-help">Save settings before testing. The test checks the saved Collabora discovery endpoint from this server; it cannot confirm Collabora can reach the WOPI URL. Opening documents also requires Fieldnotes to be served over HTTPS.</p>
         <p class="collabora-settings-status" data-collabora-settings-status role="status" aria-live="polite">Loading Collabora settings…</p>
         <div class="collabora-test-result" data-collabora-test-result role="status" aria-live="polite" hidden></div>
       </form>
@@ -2356,7 +2367,11 @@ async function loadCollaboraSettings() {
     form.querySelector("[data-collabora-secret-state]").textContent = settings.secretConfigured
       ? "A WOPI secret is saved."
       : "No WOPI secret is saved yet.";
-    status.textContent = settings.enabled ? "Collabora is configured and ready for supported documents." : settings.message;
+    status.textContent = settings.enabled
+      ? window.location.protocol === "https:"
+        ? "Collabora is configured and ready for supported documents."
+        : "Settings are configured, but open Fieldnotes over HTTPS to use Collabora."
+      : settings.message;
     status.dataset.error = "false";
     form.querySelector("fieldset").disabled = false;
   } catch (error) {
@@ -2393,7 +2408,9 @@ async function saveCollaboraSettings(form) {
       ? "A WOPI secret is saved."
       : "No WOPI secret is saved yet.";
     status.textContent = settings.enabled
-      ? "Settings saved. Collabora is ready for supported documents."
+      ? window.location.protocol === "https:"
+        ? "Settings saved. Collabora is ready for supported documents."
+        : "Settings saved. Open Fieldnotes over HTTPS to use Collabora."
       : `Settings saved. ${settings.message}`;
     showToast("Collabora settings saved.");
   } catch (error) {
@@ -2456,6 +2473,12 @@ async function testCollaboraConnection(button) {
     if (settings?.browserUrl) addLine(`URL used by the browser: ${settings.browserUrl}`);
     if (settings?.wopiBaseUrl) addLine(`WOPI URL configured for Collabora: ${settings.wopiBaseUrl}`);
   } finally {
+    if (result.isConnected) {
+      addLine(
+        "Warning: Browser-based Collabora editing requires opening Fieldnotes over HTTPS.",
+        "collabora-test-result-warning"
+      );
+    }
     if (button.isConnected) button.disabled = false;
   }
 }
@@ -2999,8 +3022,9 @@ async function openQuizStudyReference(type, path) {
     if (type === "document") {
       const file = [...quizStudyDirectoryResults.documents, ...quizStudySearchResults.documents]
         .find((item) => item.path === path);
-      if (!file?.canEdit || !documentIndex.collabora?.enabled) {
-        preview.innerHTML = `<div class="quiz-study-placeholder"><p>This document can’t be previewed here.</p><a class="text-button" href="/api/documents/download?path=${encodeURIComponent(path)}" download>Download document</a></div>`;
+      if (!file?.canEdit || !collaboraIsAvailable()) {
+        const message = file?.canEdit ? collaboraUnavailableMessage() : "This document can’t be previewed here.";
+        preview.innerHTML = `<div class="quiz-study-placeholder"><p>${escapeHtml(message)}</p><a class="text-button" href="/api/documents/download?path=${encodeURIComponent(path)}" download>Download document</a></div>`;
         return;
       }
       const params = new URLSearchParams({ path, mode: "view" });
@@ -3579,7 +3603,7 @@ document.addEventListener("click", async (event) => {
   if (target.dataset.openDocument) {
     const path = target.dataset.openDocument;
     const file = documentIndex.files.find((item) => item.path === path);
-    if (file?.canEdit && documentIndex.collabora?.enabled && event.detail > 0) {
+    if (file?.canEdit && collaboraIsAvailable() && event.detail > 0) {
       if (event.detail >= 2) {
         cancelPendingDocumentOpen();
         await openDocumentInCollabora(path);

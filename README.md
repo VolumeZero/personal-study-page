@@ -201,9 +201,11 @@ the container at `/documents`.
 
 Configure Collabora in **Settings → Collabora Online**:
 
-- The Collabora server URL must be reachable from the user's browser.
-- The WOPI base URL must be reachable from the Collabora server. If both
-  services share a Docker network, an internal service URL can be used.
+- Open Fieldnotes over HTTPS to use Collabora. Opening it from an HTTP address
+  disables Collabora even if the server is otherwise configured.
+- Both the Collabora server URL and WOPI base URL must use HTTPS. The Collabora
+  URL must be reachable from the user's browser, and the WOPI base URL must be
+  reachable from the Collabora server.
 - Enter the same unique, random WOPI secret (at least 32 characters) in
   Fieldnotes and Collabora. Fieldnotes does not reveal the saved secret again;
   leave the field blank to keep it, or use the checkbox to clear it.
@@ -214,8 +216,8 @@ Configure Collabora in **Settings → Collabora Online**:
   file to open it directly in Collabora. Opening a supported document shows
   whether Collabora is ready. If its configuration or launch fails, the
   document pane shows a notice with a shortcut to Settings and a retry option.
-- Configure Collabora to allow the Fieldnotes host as a WOPI host. Use HTTPS
-  for services communicating across hosts or networks.
+- Configure Collabora to allow the Fieldnotes host as a WOPI host. Ensure both
+  HTTPS endpoints are trusted and reachable by their respective clients.
 
 Settings are stored in the SQLite database under `/data`, so they persist
 across container restarts. The current Compose file does not pass

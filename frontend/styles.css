@@ -401,6 +401,7 @@ h1 { margin-bottom: 8px; font-size: clamp(29px, 3.2vw, 39px); line-height: 1.2; 
 .collabora-test-result.is-error { border-color: var(--red); background: #38252b; color: #f0c5cc; }
 .collabora-test-result p { margin: 0; overflow-wrap: anywhere; font-size: 11px; line-height: 1.5; }
 .collabora-test-result .collabora-test-result-title { font-weight: 600; }
+.collabora-test-result .collabora-test-result-warning { color: #e4c879; font-weight: 600; }
 .dashboard-settings-actions { display: flex; justify-content: flex-end; margin-top: 12px; }
 .mobile-nav-side-options { display: flex; flex-wrap: wrap; gap: 9px; margin-top: 0; }
 .theme-settings-heading { padding: 21px 22px 0; }

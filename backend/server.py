@@ -183,17 +183,20 @@ def collabora_configuration():
         return {"enabled": False, "message": "Set WOPI_BASE_URL to an address Collabora can reach."}
     if len(WOPI_SECRET) < 32:
         return {"enabled": False, "message": "Set WOPI_SECRET to a random secret of at least 32 characters."}
-    for value in (COLLABORA_URL, WOPI_BASE_URL):
+    for label, value in (
+        ("Collabora server URL", COLLABORA_URL),
+        ("WOPI base URL", WOPI_BASE_URL),
+    ):
         parsed = urlsplit(value)
         if (
-            parsed.scheme not in ("http", "https")
+            parsed.scheme != "https"
             or not parsed.netloc
             or parsed.query
             or parsed.fragment
             or parsed.username
             or parsed.password
         ):
-            return {"enabled": False, "message": "Collabora URLs must use HTTP or HTTPS."}
+            return {"enabled": False, "message": f"{label} must be a valid HTTPS URL."}
     return {"enabled": True, "message": ""}
 
 
@@ -226,14 +229,14 @@ def validate_collabora_settings(data):
             except ValueError as error:
                 raise ValueError(f"{key} must be a valid HTTP or HTTPS URL.") from error
             if (
-                parsed.scheme not in ("http", "https")
+                parsed.scheme != "https"
                 or not parsed.netloc
                 or parsed.query
                 or parsed.fragment
                 or parsed.username
                 or parsed.password
             ):
-                raise ValueError(f"{key} must be a valid HTTP or HTTPS URL.")
+                raise ValueError(f"{key} must be a valid HTTPS URL.")
         settings[field] = value
 
     secret = data.get("secret", "")
