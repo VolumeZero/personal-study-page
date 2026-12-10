@@ -70,6 +70,7 @@ let calendarEvents = [];
 let calendarRequestId = 0;
 let quizLibrary = [];
 let quizClassFilter = "all";
+let collapsedQuizClassGroups = new Set();
 let activeQuiz = null;
 let activeQuizOptionOrders = [];
 let viewingBestResult = false;
@@ -1856,7 +1857,7 @@ function renderQuizzes() {
     if (quizClassFilter === "unassigned") return !assignedClass;
     return assignedClass === quizClassFilter;
   });
-  const cards = filteredQuizzes.map((quiz) => {
+  const renderQuizCard = (quiz) => {
     const assignedClass = workspace.quizClasses[quiz.id] ?? "";
     const quizClass = workspace.classes.find((item) => item.id === assignedClass);
     const bestResult = workspace.bestQuizResults[quiz.id];
@@ -1877,7 +1878,47 @@ function renderQuizzes() {
       ? `<button class="button button-primary button-small quiz-resume-button" data-resume-quiz="${escapeHtml(quiz.id)}">Resume quiz <span>↗</span></button><button class="button button-quiet button-small" data-start-quiz="${escapeHtml(quiz.id)}">Start over</button>`
       : `<button class="button button-primary button-small" data-start-quiz="${escapeHtml(quiz.id)}">Start practice <span>↗</span></button>`;
     return `<article class="quiz-card${cardClass}"${cardStyle}><div class="quiz-card-labels"><div class="quiz-tag">${escapeHtml(badgeLabel)}</div><span class="quiz-status ${quizStatus.className}">${quizStatus.label}</span></div><h3>${escapeHtml(quiz.title)}</h3><p>${escapeHtml(quiz.description || "A quick practice session to help it stick.")}</p><div class="quiz-meta"><span>${quiz.questions.length} QUESTIONS</span><span>·</span><span>SELF-PACED</span></div><div class="quiz-assignment"><label>Class<select data-quiz-class="${escapeHtml(quiz.id)}"><option value="">Unassigned</option>${classOptions}</select></label></div><div class="quiz-card-actions">${practiceActions}<button class="button button-quiet button-small" data-edit-quiz="${escapeHtml(quiz.id)}">Edit</button></div><div class="quiz-card-secondary-actions"><button class="button button-quiet button-small" data-export-quiz="${escapeHtml(quiz.id)}">↓ Export .quiz</button>${bestResultButton}<button class="button button-danger button-small" data-delete-quiz="${escapeHtml(quiz.id)}" aria-label="Delete ${escapeHtml(quiz.title)}">Delete</button></div>${quiz.answerKeyNote ? `<div class="quiz-warning">${escapeHtml(quiz.answerKeyNote)}</div>` : ""}</article>`;
+  };
+  const cards = filteredQuizzes.map(renderQuizCard).join("");
+  const emptyMessage = quizLibrary.length
+    ? "No quizzes match this class category."
+    : "No quizzes available. Import a .quiz package below.";
+  const quizGroups = quizClassFilter === "all"
+    ? workspace.classes.map((item) => ({
+      key: `class-${item.id}`,
+      name: item.name,
+      classItem: item,
+      quizzes: filteredQuizzes.filter((quiz) => workspace.quizClasses[quiz.id] === item.id)
+    })).filter((group) => group.quizzes.length)
+    : [];
+  const knownClassIds = new Set(workspace.classes.map((item) => item.id));
+  const unassignedQuizzes = filteredQuizzes.filter((quiz) => !knownClassIds.has(workspace.quizClasses[quiz.id] ?? ""));
+  if (quizClassFilter === "all" && unassignedQuizzes.length) {
+    quizGroups.push({
+      key: "unassigned",
+      name: "Unassigned",
+      classItem: null,
+      quizzes: unassignedQuizzes
+    });
+  }
+  const groupedCards = quizGroups.map((group) => {
+    const collapsed = collapsedQuizClassGroups.has(group.key);
+    const sectionId = `quiz-class-group-${group.key}`;
+    const classSwatch = group.classItem
+      ? `<span class="class-swatch" aria-hidden="true"></span>`
+      : `<span class="quiz-class-group-neutral" aria-hidden="true">⌁</span>`;
+    const classStyle = group.classItem ? ` style="--course-color:${classColor(group.classItem)}"` : "";
+    return `<section class="quiz-class-group">
+      <h2 class="quiz-class-group-heading"><button class="quiz-class-group-toggle" type="button" data-toggle-quiz-class="${escapeHtml(group.key)}" aria-expanded="${!collapsed}" aria-controls="${escapeHtml(sectionId)}"${classStyle}>
+        ${classSwatch}<span class="quiz-class-group-name">${escapeHtml(group.name)}</span><span class="quiz-class-group-rule" aria-hidden="true"></span><span class="quiz-class-group-count">${group.quizzes.length} ${group.quizzes.length === 1 ? "quiz" : "quizzes"}</span><span class="quiz-class-group-chevron" aria-hidden="true">${collapsed ? "›" : "⌄"}</span>
+      </button></h2>
+      <div id="${escapeHtml(sectionId)}" class="quiz-grid quiz-class-group-grid"${collapsed ? " hidden" : ""}>${group.quizzes.map(renderQuizCard).join("")}</div>
+    </section>`;
   }).join("");
+  const emptyState = `<div class="section-card empty-state">${emptyMessage}</div>`;
+  const quizContent = quizClassFilter === "all"
+    ? `<div class="quiz-class-groups">${groupedCards || emptyState}</div>`
+    : `<div class="quiz-grid">${cards || emptyState}</div>`;
   const filteredClass = workspace.classes.find((item) => item.id === quizClassFilter);
   const filteredClassQuizzes = filteredClass
     ? quizLibrary.filter((quiz) => workspace.quizClasses[quiz.id] === filteredClass.id)
@@ -1885,15 +1926,11 @@ function renderQuizzes() {
   const bulkDeleteButton = filteredClass && filteredClassQuizzes.length
     ? `<button class="button button-danger button-small" type="button" data-delete-class-quizzes="${escapeHtml(filteredClass.id)}">Delete all ${filteredClassQuizzes.length} ${filteredClassQuizzes.length === 1 ? "quiz" : "quizzes"} for ${escapeHtml(filteredClass.name)}</button>`
     : "";
-  const emptyMessage = quizLibrary.length
-    ? "No quizzes match this class category."
-    : "No quizzes available. Import a .quiz package below.";
-  const actions = `<div class="quiz-page-actions"><button class="button button-primary" type="button" data-create-manual-quiz>＋ Create quiz</button><button class="button button-quiet" type="button" data-quiz-help>How to create & add a quiz</button></div>`;
+  const actions = `<div class="quiz-page-actions"><button class="button button-primary" type="button" data-create-manual-quiz>＋ Create quiz</button><button class="button button-quiet" type="button" data-open-quiz-import>Import quiz <span>↗</span></button><button class="button button-quiet" type="button" data-quiz-help>How to create & add a quiz</button></div>`;
   app.innerHTML = `${pageHeading("PRACTICE MAKES IT STICK", "Quiz lab.", "Low-pressure practice to help the ideas click.", actions)}
     ${renderQuizDrafts()}
     <div class="quiz-filter-bar"><label>Class category<select id="quiz-class-filter">${filterOptions}</select></label>${bulkDeleteButton}</div>
-    <div class="quiz-grid">${cards || `<div class="section-card empty-state">${emptyMessage}</div>`}</div>
-    <div class="import-panel"><div><strong>Bring in another quiz</strong>Choose a class and .quiz package to add a quiz to your library.</div><button class="button button-quiet button-small" type="button" data-open-quiz-import>Import quiz <span>↗</span></button></div>`;
+    ${quizContent}`;
 }
 
 function renderQuizQuestionEditor(question, index) {
@@ -3458,6 +3495,16 @@ document.addEventListener("click", async (event) => {
   }
   const target = event.target.closest("button, a, [data-close-dialog]");
   if (!target) return;
+  if (target.hasAttribute("data-toggle-quiz-class")) {
+    const groupKey = target.dataset.toggleQuizClass;
+    const collapsed = !collapsedQuizClassGroups.has(groupKey);
+    if (collapsed) collapsedQuizClassGroups.add(groupKey);
+    else collapsedQuizClassGroups.delete(groupKey);
+    target.setAttribute("aria-expanded", String(!collapsed));
+    target.querySelector(".quiz-class-group-chevron").textContent = collapsed ? "›" : "⌄";
+    target.closest(".quiz-class-group").querySelector(".quiz-class-group-grid").hidden = collapsed;
+    return;
+  }
   if (!target.hasAttribute("data-open-document")) cancelPendingDocumentOpen();
   if (target.hasAttribute("data-close-quiz-study")) {
     closeQuizStudyPanel();

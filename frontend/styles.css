@@ -474,6 +474,20 @@ h1 { margin-bottom: 8px; font-size: clamp(29px, 3.2vw, 39px); line-height: 1.2; 
 .quiz-filter-bar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end; gap: 10px; margin: 15px 0; }
 .quiz-filter-bar label { display: grid; flex: 1; gap: 6px; min-width: min(100%, 220px); color: #a6b3c2; font-size: 10px; }
 .quiz-filter-bar select { width: 100%; padding: 8px 9px; border: 1px solid var(--line); border-radius: 6px; background: var(--base-deep); color: var(--ink); font-size: 11px; }
+.quiz-class-groups { display: grid; gap: 22px; }
+.quiz-class-group { min-width: 0; }
+.quiz-class-group-heading { margin: 0 0 12px; }
+.quiz-class-group-toggle { display: flex; width: 100%; min-width: 0; align-items: center; gap: 10px; padding: 3px 2px; border: 0; border-radius: 0; background: transparent; color: var(--ink); text-align: left; cursor: pointer; }
+.quiz-class-group-toggle:hover { background: transparent; }
+.quiz-class-group-toggle:focus-visible { outline: 2px solid color-mix(in srgb, var(--mint) 65%, transparent); outline-offset: 3px; }
+.quiz-class-group-toggle .class-swatch { flex: 0 0 4px; width: 4px; height: 22px; }
+.quiz-class-group-neutral { display: grid; flex: 0 0 22px; place-items: center; color: var(--muted); font-size: 14px; }
+.quiz-class-group-name { flex: 0 0 auto; overflow: hidden; font-size: 13px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.quiz-class-group-toggle:hover .quiz-class-group-name { color: var(--course-color, var(--ink)); }
+.quiz-class-group-rule { flex: 1 1 auto; height: 1px; min-width: 12px; background: var(--line); }
+.quiz-class-group-count { flex: 0 0 auto; color: var(--muted); font: 9px var(--mono); white-space: nowrap; }
+.quiz-class-group-chevron { flex: 0 0 14px; color: var(--faint); font-size: 16px; text-align: center; }
+.quiz-class-group-grid[hidden] { display: none; }
 .quiz-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(285px, 1fr)); gap: 15px; }
 .quiz-page-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .quiz-card { position: relative; overflow: hidden; padding: 20px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }

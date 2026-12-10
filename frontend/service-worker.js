@@ -1,9 +1,9 @@
-const CACHE_NAME = "fieldnotes-shell-v42";
+const CACHE_NAME = "fieldnotes-shell-v45";
 const APP_SHELL_FILES = [
   "/",
   "/index.html",
-  "/styles.css?v=52",
-  "/app.js?v=60",
+  "/styles.css?v=54",
+  "/app.js?v=62",
   "/notes-editor.bundle.js?v=4",
   "/favicon.svg?v=1",
   "/manifest.webmanifest",
