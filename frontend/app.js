@@ -2429,6 +2429,13 @@ function quizFingerprint(quiz) {
   return (hash >>> 0).toString(16);
 }
 
+function createEmptyQuizAnswers(quiz) {
+  return quiz.questions.map((question) => ({
+    value: question.type === "multiple-select" ? [] : "",
+    manualCorrect: null
+  }));
+}
+
 function readPausedQuizRuns() {
   return workspace.pausedQuizRuns;
 }
@@ -4263,7 +4270,7 @@ function startMissedQuestionReview() {
   quizReviewMode = true;
   quizIndex = 0;
   activeQuizOptionOrders = createQuizOptionOrders(activeQuiz);
-  quizAnswers = activeQuiz.questions.map(() => ({ value: "", manualCorrect: null }));
+  quizAnswers = createEmptyQuizAnswers(activeQuiz);
   setPage("quiz-run");
 }
 
@@ -4450,7 +4457,7 @@ async function startQuiz(quizId) {
   quizReviewMode = false;
   quizIndex = 0;
   activeQuizOptionOrders = createQuizOptionOrders(activeQuiz);
-  quizAnswers = activeQuiz.questions.map(() => ({ value: "", manualCorrect: null }));
+  quizAnswers = createEmptyQuizAnswers(activeQuiz);
   setPage("quiz-run");
   await saveActiveQuizProgress();
 }
@@ -5168,7 +5175,7 @@ document.addEventListener("click", async (event) => {
       viewingBestResult = false;
       quizIndex = 0;
       activeQuizOptionOrders = createQuizOptionOrders(activeQuiz);
-      quizAnswers = activeQuiz.questions.map(() => ({ value: "", manualCorrect: null }));
+      quizAnswers = createEmptyQuizAnswers(activeQuiz);
       setPage("quiz-run");
     } else {
       await startQuiz(activeQuiz.id);
