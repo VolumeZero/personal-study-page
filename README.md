@@ -55,7 +55,7 @@ Create the folders first and ensure Docker can write to them.
 - Write Markdown notes, drag and drop `.md` files into Notes to import them, and
   browse documents by class.
 - Convert Word documents and images to PDF.
-- Use the subnet calculator for IPv4 network, host-range, and broadcast details.
+- Use separate IPv4 and IPv6 calculators; the IPv4 tools also classify addresses, convert subnet masks, and plan VLSM allocations.
 - Customize the dashboard and choose from 15 color themes.
 
 ## Quiz imports

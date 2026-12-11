@@ -226,6 +226,7 @@ a { color: inherit; text-decoration: none; }
 .nav-link:hover { color: var(--ink); background: var(--panel-light); }
 .nav-link.active { color: var(--mint); background: var(--mint-dark); }
 .nav-icon { display: inline-flex; align-items: center; justify-content: center; width: 18px; font-size: 17px; line-height: 1; }
+.nav-icon svg { display: block; width: 16px; height: 16px; }
 .nav-group { min-width: 0; }
 .nav-group-toggle { width: 100%; list-style: none; }
 .nav-group-toggle::-webkit-details-marker { display: none; }
@@ -319,7 +320,22 @@ h1 { margin-bottom: 8px; font-size: clamp(29px, 3.2vw, 39px); line-height: 1.2; 
 .subnet-results-grid > div { min-width: 0; padding: 12px; border: 1px solid var(--line); border-radius: 7px; background: var(--base-deep); }
 .subnet-results-grid dt { margin-bottom: 6px; color: var(--muted); font-size: 10px; }
 .subnet-results-grid dd { margin: 0; overflow-wrap: anywhere; color: var(--mint); font: 12px var(--mono); }
+.subnet-result-detail { margin: 6px 0 0; color: var(--muted); font-size: 10px; line-height: 1.5; }
 .subnet-calculator-note { margin: 11px 0 0; color: var(--muted); font-size: 10px; line-height: 1.5; }
+.subnet-mask-converter { margin-top: 22px; padding-top: 18px; border-top: 1px solid var(--line); }
+.subnet-mask-converter h2 { margin: 0 0 5px; font-size: 14px; }
+.subnet-mask-converter > p { margin: 0 0 14px; color: var(--muted); font-size: 10px; line-height: 1.5; }
+.subnet-mask-converter .subnet-calculator-results { margin-top: 12px; }
+.subnet-extra-card { margin-top: 16px; padding: 20px 22px; }
+.subnet-extra-card > h2 { margin: 0 0 5px; font-size: 15px; }
+.subnet-tool-description { margin: 0 0 15px; color: var(--muted); font-size: 10px; line-height: 1.6; }
+.subnet-calculator-form textarea { width: 100%; min-height: 100px; resize: vertical; padding: 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--base-deep); color: var(--ink); font: 12px/1.6 var(--mono); }
+.subnet-vlsm-table-wrap { overflow-x: auto; }
+.subnet-vlsm-table { width: 100%; border-collapse: collapse; font-size: 10px; }
+.subnet-vlsm-table th, .subnet-vlsm-table td { padding: 9px 10px; border-bottom: 1px solid var(--line); text-align: left; white-space: nowrap; }
+.subnet-vlsm-table thead th { color: var(--muted); font-weight: 500; }
+.subnet-vlsm-table tbody th { color: var(--ink); font-weight: 500; }
+.subnet-vlsm-table tbody td { color: var(--mint); font-family: var(--mono); }
 .file-converter-card .section-heading { padding: 0 0 16px; }
 .file-converter-tool + .file-converter-tool { margin-top: 20px; padding-top: 20px; border-top: 1px solid var(--line); }
 .file-converter-form { display: grid; justify-items: start; gap: 10px; }

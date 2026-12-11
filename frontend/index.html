@@ -14,9 +14,9 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/styles.css?v=65">
+    <link rel="stylesheet" href="/styles.css?v=68">
     <script src="/notes-editor.bundle.js?v=5" defer></script>
-    <script src="/app.js?v=74" defer></script>
+    <script src="/app.js?v=81" defer></script>
   </head>
   <body>
     <div class="app-shell">
@@ -35,10 +35,11 @@
           <button class="nav-link" data-view="quizzes"><span class="nav-icon">⌁</span>Quiz lab</button>
           <button class="nav-link" data-view="notes"><span class="nav-icon">▤</span>Notes</button>
           <button class="nav-link" data-view="documents"><span class="nav-icon">▧</span>Documents</button>
-          <details class="nav-group" open>
+          <details class="nav-group">
             <summary class="nav-link nav-group-toggle"><span class="nav-icon">⌘</span>Tools<span class="nav-group-chevron">⌄</span></summary>
             <div class="nav-submenu">
-              <button class="nav-link nav-link-sub" data-view="subnet-calculator"><span class="nav-icon">⊞</span>Subnet calculator</button>
+              <button class="nav-link nav-link-sub" data-view="subnet-calculator"><span class="nav-icon"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false"><rect x="9" y="2.5" width="6" height="5" rx="1.2" stroke="currentColor" stroke-width="1.6"/><rect x="2" y="16.5" width="6" height="5" rx="1.2" stroke="currentColor" stroke-width="1.6"/><rect x="16" y="16.5" width="6" height="5" rx="1.2" stroke="currentColor" stroke-width="1.6"/><path d="M12 7.5v4m-7 0h14m-14 0v5m14-5v5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span>IPv4</button>
+              <button class="nav-link nav-link-sub" data-view="ipv6-calculator"><span class="nav-icon"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9.5" stroke="currentColor" stroke-width="1.6"/><path d="M2.8 12h18.4M12 2.5c2.4 2.6 3.6 5.8 3.6 9.5s-1.2 6.9-3.6 9.5c-2.4-2.6-3.6-5.8-3.6-9.5S9.6 5.1 12 2.5Z" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span>IPv6</button>
               <button class="nav-link nav-link-sub" data-view="converter"><span class="nav-icon">⇄</span>File converter</button>
             </div>
           </details>

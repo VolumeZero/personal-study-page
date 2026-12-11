@@ -40,7 +40,7 @@ const MAX_NOTE_IMPORT_FILE_SIZE = 2 * 1024 * 1024;
 const MAX_NOTE_IMPORT_REQUEST_SIZE = 2 * 1024 * 1024;
 const app = document.querySelector("#app");
 const toast = document.querySelector("#toast");
-const titles = { dashboard: "Overview", classes: "My classes", assignments: "Assignments", calendar: "Calendar", quizzes: "Quiz lab", notes: "Notes", documents: "Documents", converter: "File converter", "subnet-calculator": "Subnet calculator", settings: "Settings", "quiz-run": "Quiz lab", "quiz-results": "Quiz results" };
+const titles = { dashboard: "Overview", classes: "My classes", assignments: "Assignments", calendar: "Calendar", quizzes: "Quiz lab", notes: "Notes", documents: "Documents", converter: "File converter", "subnet-calculator": "IPv4", "ipv6-calculator": "IPv6 calculator", settings: "Settings", "quiz-run": "Quiz lab", "quiz-results": "Quiz results" };
 const MAX_DOCX_FILE_SIZE = 25 * 1024 * 1024;
 const MAX_IMAGE_PDF_FILE_COUNT = 20;
 const MAX_IMAGE_PDF_FILE_SIZE = 20 * 1024 * 1024;
@@ -95,6 +95,7 @@ let quizStudyFolders = { notes: "", documents: "" };
 let quizStudySearchError = "";
 let quizStudyViewer = null;
 let quizStudyReference = null;
+let quizStudyScrollPositions = new Map();
 let notesIndex = { folders: [], files: [] };
 let currentNoteFolder = "";
 let activeNotePath = "";
@@ -528,7 +529,7 @@ async function setPage(nextPage, openNotePath = "", saveQuizProgress = true) {
   }
   closeMobileNav();
   page = nextPage;
-  if (page === "subnet-calculator" || page === "converter") document.querySelector(".nav-group")?.setAttribute("open", "");
+  if (page === "subnet-calculator" || page === "ipv6-calculator" || page === "converter") document.querySelector(".nav-group")?.setAttribute("open", "");
   app.classList.toggle("notes-page-wide", page === "notes");
   app.classList.toggle("documents-page-wide", page === "documents");
   document.querySelectorAll(".nav-link").forEach((button) => {
@@ -551,6 +552,7 @@ function render() {
   else if (page === "documents") void renderDocuments();
   else if (page === "converter") renderFileConverter();
   else if (page === "subnet-calculator") renderSubnetCalculator();
+  else if (page === "ipv6-calculator") renderIpv6Calculator();
   else if (page === "settings") renderSettings();
   else if (page === "quiz-run") renderQuizQuestion();
   else if (page === "quiz-results") renderQuizResults();
@@ -2484,8 +2486,9 @@ function renderQuizzes() {
     const classOptions = workspace.classes.map((item) => `<option value="${escapeHtml(item.id)}" ${assignedClass === item.id ? "selected" : ""}>${escapeHtml(item.name)}</option>`).join("");
     const cardClass = quizClass ? " has-class-color" : "";
     const cardStyle = quizClass ? ` style="--course-color:${classColor(quizClass)}"` : "";
+    const bestResultPercent = bestResult ? quizScorePercent(bestResult) : null;
     const bestResultButton = bestResult
-      ? `<button class="button button-quiet button-small quiz-best-result-button" data-view-best-result="${escapeHtml(quiz.id)}">View best · ${bestResult.correct}/${bestResult.total}</button>`
+      ? `<button class="button button-quiet button-small quiz-best-result-button" data-view-best-result="${escapeHtml(quiz.id)}">View best · ${bestResult.correct}/${bestResult.total}${bestResultPercent === null ? "" : ` · ${bestResultPercent}%`}</button>`
       : "";
     const practiceActions = pausedProgress
       ? `<button class="button button-primary button-small quiz-resume-button" data-resume-quiz="${escapeHtml(quiz.id)}">Resume quiz <span>↗</span></button><button class="button button-quiet button-small" data-start-quiz="${escapeHtml(quiz.id)}">Start over</button>`
@@ -3178,19 +3181,84 @@ function ipv4Text(address) {
   return [24n, 16n, 8n, 0n].map((shift) => Number((address >> shift) & 255n)).join(".");
 }
 
-function calculateSubnet(cidr) {
-  const [addressText, prefixText, ...extra] = cidr.trim().split("/");
+function parseIpv4Address(addressText) {
   const octets = addressText.split(".");
-  if (extra.length || octets.length !== 4 || octets.some((octet) => !/^\d{1,3}$/.test(octet) || Number(octet) > 255)) {
-    throw new Error("Enter a valid IPv4 address and prefix, such as 192.168.10.0/24.");
+  if (octets.length !== 4 || octets.some((octet) => !/^\d{1,3}$/.test(octet) || Number(octet) > 255)) {
+    throw new Error("Enter a valid IPv4 address with four octets from 0 to 255.");
   }
-  if (!/^\d{1,2}$/.test(prefixText ?? "") || Number(prefixText) > 32) {
-    throw new Error("The prefix must be a number from 0 to 32.");
+  return octets.reduce((value, octet) => (value << 8n) | BigInt(octet), 0n);
+}
+
+function parseSubnetMask(maskText) {
+  const normalized = maskText.trim().replace(/^\//, "");
+  if (/^\d+$/.test(normalized)) {
+    const prefix = Number(normalized);
+    if (prefix > 32) throw new Error("The prefix must be a number from 0 to 32.");
+    const mask = prefix === 0 ? 0n : (0xffffffffn << BigInt(32 - prefix)) & 0xffffffffn;
+    return { prefix, mask };
+  }
+  if (!/^\d{1,3}(?:\.\d{1,3}){3}$/.test(normalized)) {
+    throw new Error("Enter a CIDR prefix from 0 to 32 or a dotted-decimal subnet mask.");
   }
 
-  const prefix = Number(prefixText);
-  const address = octets.reduce((value, octet) => (value << 8n) | BigInt(octet), 0n);
-  const mask = prefix === 0 ? 0n : (0xffffffffn << BigInt(32 - prefix)) & 0xffffffffn;
+  const mask = parseIpv4Address(normalized);
+  let prefix = 0;
+  let foundZero = false;
+  for (let bit = 31n; bit >= 0n; bit -= 1n) {
+    const isSet = ((mask >> bit) & 1n) === 1n;
+    if (isSet && foundZero) {
+      throw new Error("Subnet masks must have contiguous 1 bits, such as 255.255.255.0.");
+    }
+    if (isSet) prefix += 1;
+    else foundZero = true;
+  }
+  return { prefix, mask };
+}
+
+function binarySubnetMask(mask) {
+  return [24n, 16n, 8n, 0n]
+    .map((shift) => Number((mask >> shift) & 255n).toString(2).padStart(8, "0"))
+    .join(".");
+}
+
+function classifyIpv4Address(address) {
+  const ranges = [
+    { network: "255.255.255.255", prefix: 32, label: "Limited broadcast", detail: "Broadcast to all hosts on the local network." },
+    { network: "0.0.0.0", prefix: 8, label: "Current network / unspecified", detail: "Special-purpose range used to represent the local network or an unspecified source." },
+    { network: "10.0.0.0", prefix: 8, label: "Private (RFC 1918)", detail: "Private-use address; not globally routed on the public internet." },
+    { network: "100.64.0.0", prefix: 10, label: "Shared address space (RFC 6598)", detail: "Often used by carrier-grade NAT providers." },
+    { network: "127.0.0.0", prefix: 8, label: "Loopback", detail: "Routes back to the local device." },
+    { network: "169.254.0.0", prefix: 16, label: "Link-local", detail: "Typically self-assigned when a device cannot obtain an address from DHCP." },
+    { network: "172.16.0.0", prefix: 12, label: "Private (RFC 1918)", detail: "Private-use address; not globally routed on the public internet." },
+    { network: "192.0.0.0", prefix: 24, label: "IETF protocol assignments", detail: "Special-purpose range reserved for protocol assignments." },
+    { network: "192.0.2.0", prefix: 24, label: "Documentation (TEST-NET-1)", detail: "Reserved for examples and documentation." },
+    { network: "192.88.99.0", prefix: 24, label: "Deprecated 6to4 relay anycast", detail: "Reserved for a deprecated transition mechanism." },
+    { network: "192.168.0.0", prefix: 16, label: "Private (RFC 1918)", detail: "Private-use address; not globally routed on the public internet." },
+    { network: "198.18.0.0", prefix: 15, label: "Benchmark testing", detail: "Reserved for network device benchmarking." },
+    { network: "198.51.100.0", prefix: 24, label: "Documentation (TEST-NET-2)", detail: "Reserved for examples and documentation." },
+    { network: "203.0.113.0", prefix: 24, label: "Documentation (TEST-NET-3)", detail: "Reserved for examples and documentation." },
+    { network: "224.0.0.0", prefix: 4, label: "Multicast", detail: "Used to deliver traffic to a group of hosts." },
+    { network: "240.0.0.0", prefix: 4, label: "Reserved", detail: "Reserved for future use and limited broadcast." }
+  ];
+
+  for (const range of ranges) {
+    const network = parseIpv4Address(range.network);
+    const mask = range.prefix === 0 ? 0n : (0xffffffffn << BigInt(32 - range.prefix)) & 0xffffffffn;
+    if ((address & mask) === network) {
+      return { label: range.label, detail: range.detail, range: `${range.network}/${range.prefix}` };
+    }
+  }
+  return { label: "Public unicast", detail: "Not in a commonly used private or special-purpose IPv4 range.", range: "Other unicast ranges" };
+}
+
+function calculateSubnet(cidr) {
+  const [addressText, prefixText, ...extra] = cidr.trim().split("/");
+  if (extra.length || !addressText) {
+    throw new Error("Enter a valid IPv4 address and prefix, such as 192.168.10.0/24.");
+  }
+  const address = parseIpv4Address(addressText);
+  const { prefix, mask } = parseSubnetMask(prefixText ?? "");
+  const classification = classifyIpv4Address(address);
   const network = address & mask;
   const addressCount = 1n << BigInt(32 - prefix);
   const broadcast = network + addressCount - 1n;
@@ -3199,9 +3267,13 @@ function calculateSubnet(cidr) {
   const usableCount = prefix <= 30 ? addressCount - 2n : addressCount;
 
   return {
+    address: ipv4Text(address),
     network: `${ipv4Text(network)}/${prefix}`,
+    prefix,
     mask: ipv4Text(mask),
+    binaryMask: binarySubnetMask(mask),
     wildcard: ipv4Text(0xffffffffn ^ mask),
+    classification,
     firstUsable: ipv4Text(firstUsable),
     lastUsable: ipv4Text(lastUsable),
     broadcast: prefix >= 31 ? "Not applicable" : ipv4Text(broadcast),
@@ -3211,20 +3283,197 @@ function calculateSubnet(cidr) {
   };
 }
 
+function parseIpv6Address(addressText) {
+  let normalized = addressText.trim().toLowerCase();
+  if (normalized.includes(".")) {
+    const lastColon = normalized.lastIndexOf(":");
+    if (lastColon < 0) throw new Error("Enter a valid IPv6 address.");
+    const ipv4 = parseIpv4Address(normalized.slice(lastColon + 1));
+    const high = Number((ipv4 >> 16n) & 0xffffn).toString(16);
+    const low = Number(ipv4 & 0xffffn).toString(16);
+    normalized = `${normalized.slice(0, lastColon + 1)}${high}:${low}`;
+  }
+  if (!/^[0-9a-f:]+$/.test(normalized) || normalized.includes(":::")) {
+    throw new Error("Enter a valid IPv6 address using hexadecimal groups.");
+  }
+
+  const compressedParts = normalized.split("::");
+  if (compressedParts.length > 2) throw new Error("An IPv6 address can contain only one :: compression.");
+  const left = compressedParts[0] ? compressedParts[0].split(":") : [];
+  const right = compressedParts.length === 2 && compressedParts[1] ? compressedParts[1].split(":") : [];
+  const groups = [...left, ...right];
+  if (groups.some((group) => !/^[0-9a-f]{1,4}$/.test(group))) {
+    throw new Error("Each IPv6 group must contain one to four hexadecimal digits.");
+  }
+  if ((compressedParts.length === 1 && groups.length !== 8) || (compressedParts.length === 2 && groups.length >= 8)) {
+    throw new Error("Enter eight IPv6 groups, or use :: to compress one or more zero groups.");
+  }
+  const expandedGroups = compressedParts.length === 2
+    ? [...left, ...Array(8 - groups.length).fill("0"), ...right]
+    : groups;
+  return expandedGroups.reduce((value, group) => (value << 16n) | BigInt(`0x${group}`), 0n);
+}
+
+function ipv6Text(address) {
+  const groups = Array.from({ length: 8 }, (_, index) =>
+    ((address >> BigInt((7 - index) * 16)) & 0xffffn).toString(16)
+  );
+  let bestStart = -1;
+  let bestLength = 1;
+  for (let index = 0; index < groups.length;) {
+    if (groups[index] !== "0") {
+      index += 1;
+      continue;
+    }
+    let end = index;
+    while (end < groups.length && groups[end] === "0") end += 1;
+    if (end - index > bestLength) {
+      bestStart = index;
+      bestLength = end - index;
+    }
+    index = end;
+  }
+  if (bestStart < 0) return groups.join(":");
+  return `${groups.slice(0, bestStart).join(":")}::${groups.slice(bestStart + bestLength).join(":")}`;
+}
+
+function calculateIpv6Subnet(cidr) {
+  const [addressText, prefixText, ...extra] = cidr.trim().split("/");
+  if (extra.length || !addressText || !prefixText || !/^\d{1,3}$/.test(prefixText)) {
+    throw new Error("Enter an IPv6 address and prefix, such as 2001:db8::1/64.");
+  }
+  const prefix = Number(prefixText);
+  if (prefix > 128) throw new Error("The IPv6 prefix must be a number from 0 to 128.");
+  const address = parseIpv6Address(addressText);
+  const fullMask = (1n << 128n) - 1n;
+  const mask = prefix === 0 ? 0n : (fullMask << BigInt(128 - prefix)) & fullMask;
+  const network = address & mask;
+  const lastAddress = network | (fullMask ^ mask);
+  const addressCount = 1n << BigInt(128 - prefix);
+  return {
+    address: ipv6Text(address),
+    network: ipv6Text(network),
+    prefix,
+    mask: ipv6Text(mask),
+    firstAddress: ipv6Text(network),
+    lastAddress: ipv6Text(lastAddress),
+    addressCount: addressCount.toString()
+  };
+}
+
+function calculateVlsmPlan(cidr, requirementsText) {
+  const parent = calculateSubnet(cidr);
+  const parentNetwork = parseIpv4Address(parent.network.split("/")[0]);
+  const parentEnd = parentNetwork + (1n << BigInt(32 - parent.prefix)) - 1n;
+  const requirements = requirementsText.split(/\r?\n/).map((line, index) => {
+    const trimmed = line.trim();
+    if (!trimmed) return null;
+    const namedMatch = trimmed.match(/^(.*?)(?:\s*:\s*|\s*=\s*)(\d+)$/);
+    const countMatch = trimmed.match(/^(\d+)$/);
+    if (!namedMatch && !countMatch) throw new Error(`Line ${index + 1}: use “Subnet name: host count”, such as “Office: 50”.`);
+    const name = namedMatch ? namedMatch[1].trim() || `Subnet ${index + 1}` : `Subnet ${index + 1}`;
+    const hosts = Number(namedMatch ? namedMatch[2] : countMatch[1]);
+    if (!Number.isSafeInteger(hosts) || hosts < 1) throw new Error(`Line ${index + 1}: enter a host count from 1 to 4,294,967,294.`);
+    let prefix = 30;
+    while (prefix > 0 && (1n << BigInt(32 - prefix)) - 2n < BigInt(hosts)) prefix -= 1;
+    if ((1n << BigInt(32 - prefix)) - 2n < BigInt(hosts)) {
+      throw new Error(`Line ${index + 1}: ${hosts} hosts exceed the largest conventional IPv4 subnet.`);
+    }
+    return { name, hosts, prefix, index };
+  }).filter(Boolean);
+  if (!requirements.length) throw new Error("Add at least one subnet and its required host count.");
+
+  requirements.sort((first, second) => second.hosts - first.hosts || first.index - second.index);
+  let cursor = parentNetwork;
+  return requirements.map((requirement) => {
+    const addressCount = 1n << BigInt(32 - requirement.prefix);
+    const network = ((cursor + addressCount - 1n) / addressCount) * addressCount;
+    const broadcast = network + addressCount - 1n;
+    if (network < parentNetwork || broadcast > parentEnd || requirement.prefix < parent.prefix) {
+      throw new Error(`Not enough address space in ${parent.network} for all requested subnets.`);
+    }
+    cursor = broadcast + 1n;
+    const mask = requirement.prefix === 0 ? 0n : (0xffffffffn << BigInt(32 - requirement.prefix)) & 0xffffffffn;
+    return {
+      name: requirement.name,
+      hosts: requirement.hosts,
+      prefix: requirement.prefix,
+      network: ipv4Text(network),
+      mask: ipv4Text(mask),
+      firstHost: ipv4Text(network + 1n),
+      lastHost: ipv4Text(broadcast - 1n),
+      broadcast: ipv4Text(broadcast),
+      usableHosts: (addressCount - 2n).toString()
+    };
+  });
+}
+
 function renderSubnetCalculator() {
-  app.innerHTML = `${pageHeading("NETWORKING TOOL", "Subnet calculator.", "Enter an IPv4 address in CIDR notation to calculate its network, host range, and broadcast details.")}
+  app.innerHTML = `${pageHeading("NETWORKING TOOL", "IPv4 subnet calculator.", "Calculate IPv4 network details, identify address ranges, convert masks, and plan variable-length subnets.")}
     <section class="section-card subnet-calculator-card">
       <form class="subnet-calculator-form" data-subnet-calculator-form>
-        <label for="subnet-cidr">IPv4 address / prefix</label>
+        <label for="subnet-cidr">IPv4 address / prefix or subnet mask</label>
         <div class="subnet-calculator-input-row">
           <input id="subnet-cidr" name="cidr" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" placeholder="192.168.10.0/24" aria-describedby="subnet-calculator-help subnet-calculator-error">
           <button class="button button-primary" type="submit">Calculate</button>
         </div>
-        <p id="subnet-calculator-help" class="file-converter-help">Use CIDR notation, for example 192.168.10.25/24. Prefixes from /0 to /32 are supported.</p>
+        <p id="subnet-calculator-help" class="file-converter-help">Use 192.168.10.25/24 or 192.168.10.25/255.255.255.0. Prefixes from /0 to /32 are supported.</p>
         <p id="subnet-calculator-error" class="subnet-calculator-error" role="alert"></p>
       </form>
       <div class="subnet-calculator-results" data-subnet-calculator-results aria-live="polite">
         <p class="subnet-calculator-empty">Subnet details will appear here after you calculate a network.</p>
+      </div>
+      <section class="subnet-mask-converter" aria-labelledby="subnet-mask-converter-title">
+        <h2 id="subnet-mask-converter-title">Subnet mask converter</h2>
+        <p>Convert between CIDR prefix length and dotted-decimal subnet mask.</p>
+        <form class="subnet-calculator-form" data-subnet-mask-form>
+          <label for="subnet-mask-input">CIDR prefix or subnet mask</label>
+          <div class="subnet-calculator-input-row">
+            <input id="subnet-mask-input" name="mask" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" placeholder="/24 or 255.255.255.0" aria-describedby="subnet-mask-error">
+            <button class="button button-quiet" type="submit">Convert</button>
+          </div>
+          <p id="subnet-mask-error" class="subnet-calculator-error" role="alert"></p>
+        </form>
+        <div class="subnet-calculator-results" data-subnet-mask-results aria-live="polite">
+          <p class="subnet-calculator-empty">Enter a prefix or mask to see its conversions.</p>
+        </div>
+      </section>
+    </section>`;
+  app.querySelector(".subnet-calculator-card").insertAdjacentHTML("afterend", `
+    <section class="section-card subnet-calculator-card subnet-extra-card">
+      <h2>VLSM subnet planner</h2>
+      <p class="subnet-tool-description">Enter a parent network and required host counts. The planner allocates the largest subnet first using conventional network and broadcast reservations.</p>
+      <form class="subnet-calculator-form" data-vlsm-planner-form>
+        <label for="vlsm-network">Parent IPv4 network</label>
+        <input id="vlsm-network" name="network" type="text" autocomplete="off" spellcheck="false" value="192.168.10.0/24" aria-describedby="vlsm-planner-help vlsm-planner-error">
+        <label for="vlsm-requirements">Subnet name and required hosts (one per line)</label>
+        <textarea id="vlsm-requirements" name="requirements" rows="5" spellcheck="false" aria-describedby="vlsm-planner-help vlsm-planner-error">Office: 50
+Workshop: 25
+Management: 10
+Point-to-point: 2</textarea>
+        <p id="vlsm-planner-help" class="file-converter-help">Example: “Office: 50”. Subnets are allocated from largest to smallest.</p>
+        <button class="button button-primary" type="submit">Plan subnets</button>
+        <p id="vlsm-planner-error" class="subnet-calculator-error" role="alert"></p>
+      </form>
+      <div class="subnet-calculator-results" data-vlsm-planner-results aria-live="polite">
+        <p class="subnet-calculator-empty">Your subnet allocation will appear here.</p>
+      </div>
+    </section>`);
+}
+
+function renderIpv6Calculator() {
+  app.innerHTML = `${pageHeading("NETWORKING TOOL", "IPv6 calculator.", "Calculate an IPv6 network range from an address and prefix. Compressed and IPv4-mapped addresses are supported.")}
+    <section class="section-card subnet-calculator-card">
+      <form class="subnet-calculator-form" data-ipv6-calculator-form>
+        <label for="ipv6-cidr">IPv6 address / prefix</label>
+        <div class="subnet-calculator-input-row">
+          <input id="ipv6-cidr" name="cidr" type="text" autocomplete="off" spellcheck="false" placeholder="2001:db8::1/64" aria-describedby="ipv6-calculator-error">
+          <button class="button button-primary" type="submit">Calculate</button>
+        </div>
+        <p id="ipv6-calculator-error" class="subnet-calculator-error" role="alert"></p>
+      </form>
+      <div class="subnet-calculator-results" data-ipv6-calculator-results aria-live="polite">
+        <p class="subnet-calculator-empty">IPv6 network details will appear here.</p>
       </div>
     </section>`;
 }
@@ -3233,15 +3482,63 @@ function renderSubnetResults(results) {
   const rangeNote = results.rangeNote ? `<p class="subnet-calculator-note">${results.rangeNote}</p>` : "";
   app.querySelector("[data-subnet-calculator-results]").innerHTML = `
     <dl class="subnet-results-grid">
+      <div><dt>Address analyzed</dt><dd>${escapeHtml(results.address)}</dd></div>
       <div><dt>Network address</dt><dd>${escapeHtml(results.network)}</dd></div>
+      <div><dt>CIDR prefix</dt><dd>/${results.prefix}</dd></div>
       <div><dt>Subnet mask</dt><dd>${escapeHtml(results.mask)}</dd></div>
+      <div><dt>Binary subnet mask</dt><dd>${escapeHtml(results.binaryMask)}</dd></div>
       <div><dt>Wildcard mask</dt><dd>${escapeHtml(results.wildcard)}</dd></div>
+      <div><dt>Address classification</dt><dd>${escapeHtml(results.classification.label)}</dd><p class="subnet-result-detail">${escapeHtml(results.classification.detail)} (${escapeHtml(results.classification.range)})</p></div>
       <div><dt>First usable address</dt><dd>${escapeHtml(results.firstUsable)}</dd></div>
       <div><dt>Last usable address</dt><dd>${escapeHtml(results.lastUsable)}</dd></div>
       <div><dt>Broadcast address</dt><dd>${escapeHtml(results.broadcast)}</dd></div>
       <div><dt>Total addresses</dt><dd>${escapeHtml(results.addressCount)}</dd></div>
       <div><dt>Usable host addresses</dt><dd>${escapeHtml(results.usableCount)}</dd></div>
     </dl>${rangeNote}`;
+}
+
+function renderIpv6Results(results) {
+  app.querySelector("[data-ipv6-calculator-results]").innerHTML = `
+    <dl class="subnet-results-grid">
+      <div><dt>Normalized address</dt><dd>${escapeHtml(results.address)}</dd></div>
+      <div><dt>Network prefix</dt><dd>${escapeHtml(`${results.network}/${results.prefix}`)}</dd></div>
+      <div><dt>Subnet mask</dt><dd>${escapeHtml(results.mask)}</dd></div>
+      <div><dt>First address</dt><dd>${escapeHtml(results.firstAddress)}</dd></div>
+      <div><dt>Last address</dt><dd>${escapeHtml(results.lastAddress)}</dd></div>
+      <div><dt>Total addresses</dt><dd>${escapeHtml(results.addressCount)}</dd></div>
+    </dl>
+    <p class="subnet-calculator-note">IPv6 has no broadcast address; the range endpoints above are address boundaries, not reserved network or broadcast addresses.</p>`;
+}
+
+function renderVlsmResults(results) {
+  app.querySelector("[data-vlsm-planner-results]").innerHTML = `
+    <div class="subnet-vlsm-table-wrap">
+      <table class="subnet-vlsm-table">
+        <thead><tr><th>Subnet</th><th>Hosts needed</th><th>Network / prefix</th><th>Mask</th><th>Usable range</th><th>Broadcast</th><th>Usable hosts</th></tr></thead>
+        <tbody>${results.map((result) => `
+          <tr>
+            <th scope="row">${escapeHtml(result.name)}</th>
+            <td>${result.hosts}</td>
+            <td>${escapeHtml(`${result.network}/${result.prefix}`)}</td>
+            <td>${escapeHtml(result.mask)}</td>
+            <td>${escapeHtml(`${result.firstHost} - ${result.lastHost}`)}</td>
+            <td>${escapeHtml(result.broadcast)}</td>
+            <td>${escapeHtml(result.usableHosts)}</td>
+          </tr>`).join("")}</tbody>
+      </table>
+    </div>`;
+}
+
+function renderSubnetMaskConversion(maskText) {
+  const { prefix, mask } = parseSubnetMask(maskText);
+  const results = app.querySelector("[data-subnet-mask-results]");
+  results.innerHTML = `
+    <dl class="subnet-results-grid">
+      <div><dt>CIDR prefix</dt><dd>/${prefix}</dd></div>
+      <div><dt>Dotted-decimal mask</dt><dd>${ipv4Text(mask)}</dd></div>
+      <div><dt>Wildcard mask</dt><dd>${ipv4Text(0xffffffffn ^ mask)}</dd></div>
+      <div><dt>Binary subnet mask</dt><dd>${binarySubnetMask(mask)}</dd></div>
+    </dl>`;
 }
 
 function isSupportedImageFile(file) {
@@ -3513,6 +3810,10 @@ function renderQuizQuestion() {
       </dialog>
     </section>`;
   const dialog = app.querySelector(".quiz-study-dialog");
+  const preview = dialog.querySelector("[data-quiz-study-preview]");
+  preview.addEventListener("scroll", () => {
+    saveQuizStudyNoteScrollPosition(preview);
+  }, { passive: true });
   dialog.addEventListener("close", () => {
     clearQuizStudyViewer();
     dialog.classList.remove("is-previewing");
@@ -3674,9 +3975,23 @@ function clearQuizStudyViewer() {
 
 function closeQuizStudyPanel() {
   const dialog = app.querySelector(".quiz-study-dialog");
+  const preview = dialog?.querySelector("[data-quiz-study-preview]");
+  if (preview) saveQuizStudyNoteScrollPosition(preview);
   dialog?.classList.remove("is-previewing");
   if (dialog?.open) dialog.close();
   clearQuizStudyViewer();
+}
+
+function quizStudyNoteScrollKey(reference) {
+  if (!reference) return "";
+  const isMarkdown = reference.type === "note"
+    || (reference.type === "document" && reference.path.toLowerCase().endsWith(".md"));
+  return isMarkdown ? `${reference.type}:${reference.path}` : "";
+}
+
+function saveQuizStudyNoteScrollPosition(preview) {
+  const key = quizStudyNoteScrollKey(quizStudyReference);
+  if (key) quizStudyScrollPositions.set(key, preview.scrollTop);
 }
 
 function resetQuizStudyState() {
@@ -3692,6 +4007,7 @@ function resetQuizStudyState() {
   quizStudyFolders = { notes: "", documents: "" };
   quizStudySearchError = "";
   quizStudyReference = null;
+  quizStudyScrollPositions = new Map();
 }
 
 function setQuizStudyPreviewMode(isPreviewing) {
@@ -3740,7 +4056,17 @@ async function searchQuizStudyReferences() {
 async function openQuizStudyReference(type, path) {
   const preview = app.querySelector("[data-quiz-study-preview]");
   if (!preview) return;
-  quizStudyReference = { type, path };
+  const nextReference = { type, path };
+  if (
+    app.querySelector(".quiz-study-dialog")?.open
+    && quizStudyNoteScrollKey(quizStudyReference) !== quizStudyNoteScrollKey(nextReference)
+  ) {
+    saveQuizStudyNoteScrollPosition(preview);
+  }
+  quizStudyReference = nextReference;
+  const scrollKey = quizStudyNoteScrollKey(quizStudyReference);
+  const savedScrollTop = quizStudyScrollPositions.get(scrollKey) ?? 0;
+  preview.scrollTop = 0;
   setQuizStudyPreviewMode(true);
   const requestId = ++quizStudyViewRequestId;
   clearQuizStudyViewer();
@@ -3754,6 +4080,11 @@ async function openQuizStudyReference(type, path) {
       if (requestId !== quizStudyViewRequestId || page !== "quiz-run") return;
       preview.innerHTML = `<div class="quiz-study-markdown"></div>`;
       quizStudyViewer = window.createNotesViewer(preview.querySelector(".quiz-study-markdown"), data.content);
+      requestAnimationFrame(() => {
+        if (requestId === quizStudyViewRequestId && preview.isConnected) {
+          preview.scrollTop = savedScrollTop;
+        }
+      });
       return;
     }
 
@@ -3826,6 +4157,13 @@ function scoreSummary() {
   const waiting = manual.filter((q) => quizAnswers[activeQuiz.questions.indexOf(q)]?.manualCorrect == null).length;
   const graded = scored.length + manual.length - waiting;
   return { correct, waiting, graded, total: activeQuiz.questions.length };
+}
+
+function quizScorePercent(score) {
+  if (!Number.isInteger(score?.correct) || !Number.isInteger(score?.total) || score.total <= 0) {
+    return null;
+  }
+  return Math.round((score.correct / score.total) * 100);
 }
 
 async function saveBestQuizResult() {
@@ -3913,6 +4251,8 @@ function renderQuizResults() {
     return `<article class="result-row"><h3>${index + 1}. ${escapeHtml(question.text)}</h3>${image}<p class="result-answer"><strong>Your answer:</strong> ${escapeHtml(answer || "No answer")}</p>${question.manualReview ? `<p class="result-answer"><strong>Study prompt:</strong> ${escapeHtml(question.reviewPrompt || "Check your course notes for the expected answer.")}</p>${manualActions}` : `<p class="result-answer"><strong>Answer:</strong> ${escapeHtml(key || "Check your notes")}</p>`}${question.explanation ? `<p class="result-answer">${escapeHtml(question.explanation)}</p>` : ""}<span class="result-feedback ${status}">${statusText}</span></article>`;
   }).join("");
   const scoreText = score.waiting ? `${score.correct} correct so far · ${score.waiting} need self-review` : `${score.correct} of ${score.total} correct`;
+  const scorePercent = quizScorePercent(score);
+  const scorePercentText = scorePercent === null ? "" : ` · ${scorePercent}%`;
   const resultDate = bestResult ? new Date(bestResult.completedAt).toLocaleString() : "";
   const heading = viewingBestResult ? "Your best result." : quizReviewMode ? "Review round results." : "Your results.";
   const description = viewingBestResult
@@ -3926,7 +4266,7 @@ function renderQuizResults() {
     : "";
   const practiceLabel = quizReviewMode ? "Try this set again" : "Practice again";
   app.innerHTML = `${pageHeading("NICE WORK SHOWING UP", heading, description, `<button class="button button-quiet" data-view="quizzes">Back to quiz lab</button>`)}
-    <section class="result-summary"><h2>${scoreText}</h2><p>${score.graded} of ${score.total} questions graded. Take a moment with the self-review questions below.</p></section>
+    <section class="result-summary"><h2>${scoreText}${scorePercentText}</h2><p>${score.graded} of ${score.total} questions graded. Take a moment with the self-review questions below.</p></section>
     <section class="section-card">${resultRows}</section>
     <div class="quiz-result-actions">${missedButton}<button class="button button-primary" data-restart-quiz>${practiceLabel} <span>↗</span></button></div>`;
 }
@@ -4816,6 +5156,45 @@ document.addEventListener("submit", async (event) => {
     } catch (validationError) {
       error.textContent = validationError.message;
       app.querySelector("[data-subnet-calculator-results]").innerHTML = `<p class="subnet-calculator-empty">Correct the address or prefix to see subnet details.</p>`;
+    }
+    return;
+  }
+  if (event.target.matches("[data-subnet-mask-form]")) {
+    event.preventDefault();
+    const form = event.target;
+    const error = form.querySelector("#subnet-mask-error");
+    try {
+      renderSubnetMaskConversion(form.elements.mask.value);
+      error.textContent = "";
+    } catch (validationError) {
+      error.textContent = validationError.message;
+      app.querySelector("[data-subnet-mask-results]").innerHTML = `<p class="subnet-calculator-empty">Enter a valid CIDR prefix or contiguous subnet mask.</p>`;
+    }
+    return;
+  }
+  if (event.target.matches("[data-ipv6-calculator-form]")) {
+    event.preventDefault();
+    const form = event.target;
+    const error = form.querySelector("#ipv6-calculator-error");
+    try {
+      renderIpv6Results(calculateIpv6Subnet(form.elements.cidr.value));
+      error.textContent = "";
+    } catch (validationError) {
+      error.textContent = validationError.message;
+      app.querySelector("[data-ipv6-calculator-results]").innerHTML = `<p class="subnet-calculator-empty">Correct the IPv6 address or prefix to see network details.</p>`;
+    }
+    return;
+  }
+  if (event.target.matches("[data-vlsm-planner-form]")) {
+    event.preventDefault();
+    const form = event.target;
+    const error = form.querySelector("#vlsm-planner-error");
+    try {
+      renderVlsmResults(calculateVlsmPlan(form.elements.network.value, form.elements.requirements.value));
+      error.textContent = "";
+    } catch (validationError) {
+      error.textContent = validationError.message;
+      app.querySelector("[data-vlsm-planner-results]").innerHTML = `<p class="subnet-calculator-empty">Correct the parent network or host requirements to plan subnets.</p>`;
     }
     return;
   }
