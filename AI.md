@@ -11,11 +11,11 @@ Use this guide whenever converting a worksheet, PDF, or other study material int
 - Do not include form-only fields such as a student's name unless they are actual study questions.
 - Use only answers explicitly provided by the source or that are unambiguous and reliably established.
 - If an answer key is missing, a question depends on unavailable course notes, or choices are ambiguous, do not present a guess as fact. Use `manualReview: true` and explain what the learner should check in `reviewPrompt`.
-- When a question depends on a figure or exhibit, use available tools to extract it from the supplied source or fetch it from an authorized, freely redistributable source when capable. Provide each image as a separate attachment, not inside the `.quiz` file.
-- For every question needing an image, tell the user which question it is and to attach the image after import using that question's Edit function. If you cannot obtain the image, say which question needs the user to supply one. Do not ask the user to modify the quiz file or package.
+- When a question depends on a figure or exhibit, use available tools to extract it from the supplied source or fetch it from an authorized, freely redistributable source when capable. If you obtain the image and can create a `.quiz` package, include the image in the package and link it to the question using the image fields below.
+- If you cannot obtain an image, or cannot package it, tell the user which question needs it and to attach it after import using that question's Edit function. Do not ask the user to modify the quiz file or package.
 - Add an `answerKeyNote` when the source has no answer key or when answers need verification. Keep uncertainty visible to the learner.
-- Do not add image fields to the generated quiz JSON; images are attached to questions in the app after import.
-- When asked for a quiz, prefer returning the completed `.quiz` file. If file creation is unavailable, return the raw JSON object without Markdown fences. If images are needed, add a separate note after the JSON identifying each question and its image; keep that note outside the JSON.
+- For an image included in a `.quiz` package, add `image` and `imageAlt` to its question. `image` is the image's path relative to the package's `images/` directory; `imageAlt` is a concise description of the image.
+- When asked for a quiz, prefer returning the completed `.quiz` file. If file creation is unavailable, return the raw JSON object without Markdown fences. If an image cannot be included, add a separate note identifying each question and direct the user to attach its image through Edit after import; keep that note outside the JSON.
 
 ## `.quiz` file
 
@@ -71,8 +71,8 @@ If the answer cannot be reliably determined, use `manualReview: true` instead of
 
 - When the source refers to an exhibit, keep its label or number in the question text so the user can match it to the correct question.
 - If available, extract the image from the supplied source or use an external image only when its reuse is authorized (for example, public domain, a redistribution license, or explicit permission). Do not bypass access restrictions or use images with unclear rights.
-- Provide obtained images separately from the quiz file. In your response, list the question number or text for each image and tell the user to open that quiz's Edit function, choose the matching question, and attach the image there. The image description should be filled in when prompted.
-- If an image cannot be obtained, still create the quiz and clearly identify the question that needs an image from the user. Do not add placeholder image references or instruct the user to edit ZIP contents.
+- If you obtain an image and can create a `.quiz` package, include the image at `images/<filename>` in the ZIP and set the matching question's `image` to `<filename>` and `imageAlt` to a concise description. For example, `image: "exhibit-1.png"` refers to `images/exhibit-1.png` in the package. Ensure every image path in `quiz.json` matches a packaged file.
+- If you cannot obtain or package an image, still create the quiz without a placeholder image reference. Clearly identify the question that needs an image and tell the user to import the quiz, open that question's Edit function, and attach the image there. Do not ask the user to modify ZIP contents.
 - If an answer cannot be confirmed from the provided material, use `manualReview: true` and add a `reviewPrompt` telling the learner exactly what to verify in the source or course notes. The user can confirm uncertain answers against their course material.
 
 ## Complete example
@@ -132,6 +132,6 @@ If the answer cannot be reliably determined, use `manualReview: true` instead of
 2. Check that each question has a supported `type` and non-empty `text`.
 3. Check that multiple-choice, multiple-select, and boolean questions have at least two distinct string `options`.
 4. For auto-graded questions, verify that `answer` is a string or an array of strings. A multiple-choice answer must exactly match one option; a multiple-select answer must be a non-empty array of unique options and include the complete correct set.
-5. If questions need images, make sure your separate response note identifies each question and directs the user to attach its image through that question's Edit function after import.
+5. If images are included in a `.quiz` package, verify each question's `image` path matches a file under `images/` and has a non-empty `imageAlt`. If an image could not be included, identify the question and direct the user to attach it through Edit after import.
 6. Use `manualReview: true` rather than fabricating a key for uncertain, ambiguous, or course-specific answers.
 7. Confirm the question count and order against the source material.
