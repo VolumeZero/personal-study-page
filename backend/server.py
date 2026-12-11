@@ -25,10 +25,13 @@ from email.parser import BytesParser
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.error import HTTPError, URLError
-from urllib.parse import parse_qs, quote, unquote_to_bytes, urlencode, urlsplit
+from urllib.parse import parse_qs, quote, unquote_to_bytes, urlencode, urlsplit, urlunsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 from xml.etree import ElementTree
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+import xlsxwriter
+from pptx import Presentation
 
 WEB_ROOT = Path(__file__).resolve().parent.parent / "frontend"
 AI_INSTRUCTIONS_PATH = WEB_ROOT.parent / "AI.md"
@@ -174,6 +177,87 @@ def documents_path(relative_path, allow_root=False):
         if current.is_symlink():
             raise ValueError("Symbolic links are not supported in document storage.")
     return target
+
+
+def move_document(source_path, destination_folder):
+    source = documents_path(source_path)
+    destination = documents_path(destination_folder, allow_root=True)
+    if not source.is_file():
+        raise FileNotFoundError("Document not found.")
+    if not destination.is_dir():
+        raise FileNotFoundError("The destination document folder does not exist.")
+
+    destination_path = f"{destination_folder}/{source.name}" if destination_folder else source.name
+    if destination_path == source_path:
+        raise ValueError("The document is already in this folder.")
+    target = documents_path(destination_path)
+    if target.exists():
+        raise FileExistsError("A document with that name already exists in the destination folder.")
+
+    target_created = False
+    try:
+        with source.open("rb") as source_file, target.open("xb") as target_file:
+            target_created = True
+            shutil.copyfileobj(source_file, target_file)
+        source.unlink()
+    except OSError:
+        if target_created:
+            try:
+                target.unlink()
+            except OSError:
+                logging.exception("Could not remove a partial document after a failed move.")
+        raise
+
+    return destination_path
+
+
+def create_blank_docx():
+    parts = {
+        "[Content_Types].xml": """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
+</Types>""",
+        "_rels/.rels": """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
+</Relationships>""",
+        "word/document.xml": """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:body>
+    <w:p/>
+    <w:sectPr/>
+  </w:body>
+</w:document>""",
+    }
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        for path, content in parts.items():
+            archive.writestr(path, content)
+    return buffer.getvalue()
+
+
+def create_blank_xlsx():
+    buffer = io.BytesIO()
+    workbook = xlsxwriter.Workbook(buffer, {"in_memory": True})
+    workbook.add_worksheet("Sheet1")
+    workbook.close()
+    return buffer.getvalue()
+
+
+def create_blank_collabora_document(document_format):
+    if document_format == "docx":
+        return create_blank_docx()
+    if document_format == "xlsx":
+        return create_blank_xlsx()
+    if document_format == "pptx":
+        presentation = Presentation()
+        presentation.slides.add_slide(presentation.slide_layouts[6])
+        buffer = io.BytesIO()
+        presentation.save(buffer)
+        return buffer.getvalue()
+    raise ValueError("Choose a supported Collabora document type.")
 
 
 def collabora_configuration():
@@ -428,6 +512,27 @@ def list_documents(relative_folder):
     }
 
 
+def list_document_folders():
+    folders = []
+
+    def raise_walk_error(error):
+        raise error
+
+    for current, directory_names, _ in os.walk(
+        DOCUMENTS_ROOT, followlinks=False, onerror=raise_walk_error
+    ):
+        current_path = Path(current)
+        directory_names[:] = sorted(
+            name for name in directory_names
+            if not (current_path / name).is_symlink()
+        )
+        folders.extend(
+            (current_path / name).relative_to(DOCUMENTS_ROOT).as_posix()
+            for name in directory_names
+        )
+    return sorted(folders, key=str.casefold)
+
+
 def document_id(relative_path):
     return base64.urlsafe_b64encode(relative_path.encode("utf-8")).decode("ascii").rstrip("=")
 
@@ -534,6 +639,82 @@ def note_image_directory(relative_path):
     if not note_images.resolve().is_relative_to(NOTES_ROOT):
         raise ValueError("Invalid notes path.")
     return note_images
+
+
+def move_note(source_path, destination_folder):
+    source = notes_path(source_path)
+    destination = notes_path(destination_folder, allow_root=True)
+    if source.suffix.lower() != ".md" or not source.is_file():
+        raise FileNotFoundError("Markdown note not found.")
+    if not destination.is_dir():
+        raise FileNotFoundError("The destination notes folder does not exist.")
+
+    destination_path = f"{destination_folder}/{source.name}" if destination_folder else source.name
+    if destination_path == source_path:
+        raise ValueError("The note is already in this folder.")
+    target = notes_path(destination_path)
+    if target.exists():
+        raise FileExistsError("A note with that name already exists in the destination folder.")
+
+    content = source.read_text(encoding="utf-8")
+
+    def update_note_image_path(match):
+        image_url = match.group(0)
+        parts = urlsplit(image_url)
+        if parts.path != "/api/notes/images":
+            return image_url
+        query = parse_qs(parts.query, keep_blank_values=True)
+        if query.get("path") != [source_path]:
+            return image_url
+        query["path"] = [destination_path]
+        return urlunsplit(("", "", parts.path, urlencode(query, doseq=True), ""))
+
+    content = re.sub(
+        r"/api/notes/images\?[^\s)>]+",
+        update_note_image_path,
+        content,
+    )
+
+    source_images = note_image_directory(source_path)
+    destination_image_root = target.parent / NOTE_IMAGE_DIRECTORY
+    destination_images = destination_image_root / hashlib.sha256(destination_path.encode("utf-8")).hexdigest()
+    moved_images = False
+    created_image_root = False
+    target_created = False
+    try:
+        if source_images.exists():
+            if destination_image_root.is_symlink():
+                raise ValueError("Symbolic links are not supported in the notes folder.")
+            if destination_images.exists() or destination_images.is_symlink():
+                raise FileExistsError("Image data already exists for a note in the destination folder.")
+            if not destination_image_root.exists():
+                destination_image_root.mkdir()
+                created_image_root = True
+            source_images.rename(destination_images)
+            moved_images = True
+        with target.open("x", encoding="utf-8", newline="\n") as note_file:
+            target_created = True
+            note_file.write(content)
+        source.unlink()
+    except OSError:
+        if target_created:
+            try:
+                target.unlink()
+            except OSError:
+                logging.exception("Could not remove a partial note after a failed move.")
+        if moved_images:
+            try:
+                destination_images.rename(source_images)
+            except OSError:
+                logging.exception("Could not restore note images after a failed move.")
+        if created_image_root:
+            try:
+                destination_image_root.rmdir()
+            except OSError:
+                logging.exception("Could not remove an empty note image folder after a failed move.")
+        raise
+
+    return destination_path, content
 
 
 def valid_note_image(content_type, image_data):
@@ -2566,12 +2747,29 @@ class FieldnotesHandler(SimpleHTTPRequestHandler):
         query = parse_qs(urlsplit(self.path).query)
         relative_path = query.get("path", [""])[0]
         try:
+            if path == "/api/documents/folders":
+                self.send_json(200, {"folders": list_document_folders()})
+                return
             if path == "/api/documents":
                 self.send_json(200, list_documents(relative_path))
                 return
             document = documents_path(relative_path)
             if not document.is_file():
                 self.send_json(404, {"error": "Document not found."})
+                return
+            if path == "/api/documents/metadata":
+                extension = document.suffix.lower()
+                stat = document.stat()
+                self.send_json(
+                    200,
+                    {
+                        "path": relative_path,
+                        "modified": stat.st_mtime,
+                        "size": stat.st_size,
+                        "canEdit": extension in COLLABORA_DOCUMENT_EXTENSIONS,
+                        "preview": "markdown" if extension == ".md" else "pdf" if extension == ".pdf" else "",
+                    },
+                )
                 return
             if path == "/api/documents/markdown":
                 if document.suffix.lower() != ".md":
@@ -2646,6 +2844,8 @@ class FieldnotesHandler(SimpleHTTPRequestHandler):
             return
         if path in {
             "/api/documents",
+            "/api/documents/folders",
+            "/api/documents/metadata",
             "/api/documents/markdown",
             "/api/documents/content",
             "/api/documents/download",
@@ -2902,6 +3102,83 @@ class FieldnotesHandler(SimpleHTTPRequestHandler):
                 logging.exception("Could not save Collabora settings.")
                 self.send_json(500, {"error": "Could not save Collabora settings."})
             return
+        if path == "/api/documents/move":
+            try:
+                data = self.read_json_body(MAX_NOTE_REQUEST_SIZE)
+                moved_path = move_document(data.get("source"), data.get("folder"))
+                self.send_json(200, {"path": moved_path})
+            except FileExistsError as error:
+                self.send_json(409, {"error": str(error)})
+            except FileNotFoundError as error:
+                self.send_json(404, {"error": str(error)})
+            except ValueError as error:
+                self.send_json(400, {"error": str(error)})
+            except OSError:
+                logging.exception("Could not move a stored document.")
+                self.send_json(500, {"error": "Could not move the document."})
+            return
+        if path == "/api/documents/create":
+            try:
+                data = self.read_json_body(MAX_NOTE_REQUEST_SIZE)
+                if not isinstance(data, dict):
+                    raise ValueError("Invalid document details.")
+                name = data.get("name")
+                if not isinstance(name, str):
+                    raise ValueError("Enter a document name.")
+                name = name.strip()
+                document_format = data.get("format", "docx")
+                if (
+                    not isinstance(document_format, str)
+                    or document_format not in {"docx", "xlsx", "pptx"}
+                ):
+                    raise ValueError("Choose a supported Collabora document type.")
+                for extension in ("docx", "xlsx", "pptx"):
+                    if name.lower().endswith(f".{extension}"):
+                        name = name[:-(len(extension) + 1)]
+                        break
+                if (
+                    not name
+                    or len(name) > 100
+                    or name in (".", "..")
+                    or "/" in name
+                    or "\\" in name
+                    or "\0" in name
+                    or any(ord(char) < 32 for char in name)
+                ):
+                    raise ValueError("Enter a valid document name without slashes.")
+                relative_folder = data.get("folder", "")
+                folder = documents_path(relative_folder, allow_root=True)
+                if not folder.is_dir():
+                    self.send_json(404, {"error": "The selected document folder does not exist."})
+                    return
+                relative_path = (
+                    f"{relative_folder}/{name}.{document_format}"
+                    if relative_folder
+                    else f"{name}.{document_format}"
+                )
+                target = documents_path(relative_path)
+                content = create_blank_collabora_document(document_format)
+                target_created = False
+                try:
+                    with target.open("xb") as output:
+                        target_created = True
+                        output.write(content)
+                except OSError:
+                    if target_created:
+                        try:
+                            target.unlink()
+                        except OSError:
+                            logging.exception("Could not remove a partial blank document.")
+                    raise
+                self.send_json(201, {"path": relative_path})
+            except FileExistsError:
+                self.send_json(409, {"error": "A file or folder with that name already exists."})
+            except ValueError as error:
+                self.send_json(400, {"error": str(error)})
+            except OSError:
+                logging.exception("Could not create a blank document.")
+                self.send_json(500, {"error": "Could not create the document."})
+            return
         if path == "/api/documents/folders":
             try:
                 data = self.read_json_body(MAX_NOTE_REQUEST_SIZE)
@@ -3155,6 +3432,21 @@ class FieldnotesHandler(SimpleHTTPRequestHandler):
             except sqlite3.Error:
                 logging.exception("Could not create calendar event.")
                 self.send_json(500, {"error": "Could not create calendar event."})
+            return
+        if path == "/api/notes/move":
+            try:
+                data = self.read_json_body(MAX_NOTE_REQUEST_SIZE)
+                destination_path, content = move_note(data.get("source"), data.get("folder"))
+                self.send_json(200, {"path": destination_path, "content": content})
+            except FileExistsError as error:
+                self.send_json(409, {"error": str(error)})
+            except FileNotFoundError as error:
+                self.send_json(404, {"error": str(error)})
+            except ValueError as error:
+                self.send_json(400, {"error": str(error)})
+            except OSError:
+                logging.exception("Could not move a Markdown note.")
+                self.send_json(500, {"error": "Could not move the Markdown note."})
             return
         if path not in ("/api/notes/folders", "/api/notes/files"):
             self.send_error(404)

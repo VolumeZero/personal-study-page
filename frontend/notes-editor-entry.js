@@ -83,6 +83,12 @@ window.createNotesEditor = (element, initialValue, onChange, onImagePaste) => {
     contentType: "markdown",
     editorProps: {
       attributes: { class: "tiptap-content" },
+      handleKeyDown: (view, event) => {
+        if (event.key !== "Tab") return false;
+        event.preventDefault();
+        view.dispatch(view.state.tr.insertText("\u00a0\u00a0\u00a0\u00a0"));
+        return true;
+      },
       handlePaste: (_view, event) => {
         const { files, error } = getPastedImageFiles(event.clipboardData);
         if (error) {

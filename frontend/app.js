@@ -36,6 +36,8 @@ const DEFAULT_DASHBOARD_LAYOUT = {
   wide: ["weeklySchedule"]
 };
 const MAX_PINNED_NOTES = 20;
+const MAX_NOTE_IMPORT_FILE_SIZE = 2 * 1024 * 1024;
+const MAX_NOTE_IMPORT_REQUEST_SIZE = 2 * 1024 * 1024;
 const app = document.querySelector("#app");
 const toast = document.querySelector("#toast");
 const titles = { dashboard: "Overview", classes: "My classes", assignments: "Assignments", calendar: "Calendar", quizzes: "Quiz lab", notes: "Notes", documents: "Documents", converter: "File converter", "subnet-calculator": "Subnet calculator", settings: "Settings", "quiz-run": "Quiz lab", "quiz-results": "Quiz results" };
@@ -101,6 +103,8 @@ let noteEditor = null;
 let noteImageUploadPromise = Promise.resolve();
 let noteBrowserVisible = true;
 let noteIsDirty = false;
+let noteMissingOnDisk = false;
+let noteDragDepth = 0;
 let noteSaveTimer;
 let noteSavePromise = null;
 let noteSearchQuery = "";
@@ -116,6 +120,7 @@ let activeDocumentMode = "";
 let activeDocumentContent = "";
 let collaboraOpenError = "";
 let documentOpenTimer = null;
+let lastFileBrowserRefresh = 0;
 let pendingDocumentOpenPath = "";
 let documentViewer = null;
 let documentBrowserVisible = true;
@@ -506,7 +511,7 @@ function sortedAssignments() {
 }
 
 async function setPage(nextPage, openNotePath = "", saveQuizProgress = true) {
-  if (page === "notes" && nextPage !== "notes" && !await saveActiveNote()) return;
+  if (page === "notes" && nextPage !== "notes" && !await saveNoteBeforeChange()) return;
   if (page === "quiz-run" && nextPage !== "quiz-run") {
     if (saveQuizProgress && nextPage !== "quiz-results" && !await saveActiveQuizProgress()) return;
     closeQuizStudyPanel();
@@ -572,18 +577,90 @@ async function renderDocuments() {
   try {
     const response = await fetch(`/api/documents?path=${encodeURIComponent(documentFolder)}`);
     const data = await response.json();
+    if (response.status === 404 && documentFolder) {
+      const missingFolder = documentFolder;
+      documentFolder = documentFolder.includes("/")
+        ? documentFolder.slice(0, documentFolder.lastIndexOf("/"))
+        : "";
+      if (activeDocumentPath.startsWith(`${missingFolder}/`)) {
+        activeDocumentPath = "";
+        activeDocumentMode = "";
+        activeDocumentContent = "";
+      }
+      showToast("The current folder was removed outside Fieldnotes. Showing its nearest available parent.");
+      await renderDocuments();
+      return;
+    }
     if (!response.ok) throw new Error(data.error || `Document request failed with status ${response.status}.`);
     if (requestId !== renderDocuments.requestId || page !== "documents") return;
     if (!data || !Array.isArray(data.folders) || !Array.isArray(data.files)) {
       throw new Error("The server returned documents in an unexpected format.");
     }
     documentIndex = data;
+    if (activeDocumentPath && !data.files.some((file) => file.path === activeDocumentPath)) {
+      activeDocumentPath = "";
+      activeDocumentMode = "";
+      activeDocumentContent = "";
+      if (documentViewer) {
+        documentViewer.destroy();
+        documentViewer = null;
+      }
+      showToast("The open document was removed or moved outside Fieldnotes. The file browser has been refreshed.");
+    }
     renderDocumentsWorkspace();
     if (activeDocumentPath) await openDocument(activeDocumentPath);
   } catch (error) {
     if (requestId !== renderDocuments.requestId || page !== "documents") return;
     console.error("Could not load stored documents.", error);
     app.innerHTML = `<section class="section-card"><div class="section-heading"><div><h2>Documents are unavailable</h2><p>${escapeHtml(error.message)}</p></div></div><div class="assignment-list"><button class="button button-primary" type="button" data-retry-documents>Try again</button></div></section>`;
+  }
+}
+
+async function refreshDocumentBrowser(showSuccess = false) {
+  try {
+    const response = await fetch(`/api/documents?path=${encodeURIComponent(documentFolder)}`);
+    const data = await response.json();
+    if (response.status === 404 && documentFolder) {
+      const missingFolder = documentFolder;
+      documentFolder = documentFolder.includes("/")
+        ? documentFolder.slice(0, documentFolder.lastIndexOf("/"))
+        : "";
+      if (activeDocumentPath.startsWith(`${missingFolder}/`)) {
+        activeDocumentPath = "";
+        activeDocumentMode = "";
+        activeDocumentContent = "";
+      }
+      await refreshDocumentBrowser();
+      showToast("The current folder was removed outside Fieldnotes. Showing its nearest available parent.");
+      return;
+    }
+    if (!response.ok) throw new Error(data.error || `Document request failed with status ${response.status}.`);
+    if (!data || !Array.isArray(data.folders) || !Array.isArray(data.files)) {
+      throw new Error("The server returned documents in an unexpected format.");
+    }
+    documentIndex = data;
+    if (activeDocumentPath && !data.files.some((file) => file.path === activeDocumentPath)) {
+      activeDocumentPath = "";
+      activeDocumentMode = "";
+      activeDocumentContent = "";
+      if (documentViewer) {
+        documentViewer.destroy();
+        documentViewer = null;
+      }
+      renderDocumentsWorkspace();
+      showToast("The open document was removed or moved outside Fieldnotes. The file browser has been refreshed.");
+      return;
+    }
+    const list = app.querySelector("#documents-list");
+    if (list) list.innerHTML = renderDocumentRows();
+    const storage = app.querySelector(".document-storage-summary");
+    if (storage) {
+      storage.innerHTML = `<strong>${formatBytes(data.storage?.directoryBytes || 0)} stored</strong><span>${formatBytes(data.storage?.diskFreeBytes || 0)} free on volume</span>`;
+    }
+    if (showSuccess) showToast("Documents refreshed.");
+  } catch (error) {
+    console.error("Could not refresh the document file browser.", error);
+    showToast(`Could not refresh documents: ${error.message}`);
   }
 }
 
@@ -617,13 +694,17 @@ function renderDocumentRows() {
         <span aria-hidden="true">✎</span><span class="note-list-copy"><strong>Notes</strong><small>Linked notes folder</small></span><span class="note-item-arrow">›</span>
       </button>
     </div>` : "";
-  const folders = documentIndex.folders.map((folder) => `
-    <div class="note-browser-item">
-      <button class="note-list-item note-folder-item" type="button" data-open-document-folder="${escapeHtml(folder.path)}">
-        <span aria-hidden="true">▰</span><span class="note-list-copy"><strong>${escapeHtml(folder.name)}</strong><small>${formatBytes(folder.size)} · folder</small></span><span class="note-item-arrow">›</span>
+  const folders = documentIndex.folders.map((folder) => {
+    const classFolder = classForNotesFolder(folder.path);
+    const classFolderClass = classFolder ? " class-note-folder" : "";
+    const classFolderStyle = classFolder ? ` style="--course-color:${classColor(classFolder)}"` : "";
+    return `<div class="note-browser-item">
+      <button class="note-list-item note-folder-item${classFolderClass}"${classFolderStyle} type="button" data-open-document-folder="${escapeHtml(folder.path)}">
+        <span class="note-folder-icon" aria-hidden="true">▰</span><span class="note-list-copy"><strong>${escapeHtml(folder.name)}</strong><small>${formatBytes(folder.size)} · folder</small></span><span class="note-item-arrow">›</span>
       </button>
       <button class="icon-button note-delete-button" type="button" data-delete-document-folder="${escapeHtml(folder.path)}" aria-label="Delete folder ${escapeHtml(folder.name)}" title="Delete folder and its contents">×</button>
-    </div>`).join("");
+    </div>`;
+  }).join("");
   const files = documentIndex.files.map((file) => `
     <div class="note-browser-item">
       <button class="note-list-item ${activeDocumentPath === file.path ? "selected" : ""}" type="button" data-open-document="${escapeHtml(file.path)}">
@@ -631,6 +712,7 @@ function renderDocumentRows() {
         <span class="note-list-copy"><strong>${escapeHtml(file.name)}</strong><small>${formatBytes(file.size)} · ${new Date(file.modified * 1000).toLocaleDateString()}</small></span>
       </button>
       <a class="icon-button document-download-button" href="/api/documents/download?path=${encodeURIComponent(file.path)}" download aria-label="Download ${escapeHtml(file.name)}" title="Download">↓</a>
+      <button class="icon-button document-move-button" type="button" data-move-document="${escapeHtml(file.path)}" aria-label="Move ${escapeHtml(file.name)}" title="Move document">↪</button>
       <button class="icon-button note-delete-button" type="button" data-delete-document="${escapeHtml(file.path)}" aria-label="Delete ${escapeHtml(file.name)}" title="Delete file">×</button>
     </div>`).join("");
   return `${linkedNotes}${folders}${files || (!linkedNotes && !folders ? `<p class="note-list-empty">This folder is empty. Upload a file or create a folder to get started.</p>` : "")}`;
@@ -697,11 +779,36 @@ function renderDocumentsWorkspace() {
       <button class="notes-browser-backdrop" type="button" data-toggle-document-browser aria-controls="documents-browser" aria-label="Close document browser"></button>
       <aside id="documents-browser" class="notes-browser section-card">
         <span class="notes-browser-grabber" aria-hidden="true"></span>
-        <div class="notes-browser-heading"><strong>Document library</strong><div class="notes-browser-actions"><button class="notes-collapse-button" type="button" data-toggle-document-browser aria-controls="documents-browser" aria-expanded="${documentBrowserVisible}" aria-label="Hide file browser" title="Hide file browser">×</button></div></div>
+        <div class="notes-browser-heading"><strong>Document library</strong><div class="notes-browser-actions"><button class="icon-button file-browser-refresh" type="button" data-refresh-document-browser aria-label="Refresh documents" title="Refresh documents">↻</button><button class="notes-collapse-button" type="button" data-toggle-document-browser aria-controls="documents-browser" aria-expanded="${documentBrowserVisible}" aria-label="Hide file browser" title="Hide file browser">×</button></div></div>
         <div class="document-storage-summary"><strong>${formatBytes(documentIndex.storage?.directoryBytes || 0)} stored</strong><span>${formatBytes(documentIndex.storage?.diskFreeBytes || 0)} free on volume</span></div>
-        <div class="documents-browser-actions">
-          <button class="button button-primary button-small" type="button" data-browse-documents>↑ Upload files</button>
-          <form class="note-create-form" data-create-document-folder-form><input name="name" aria-label="New folder name" placeholder="New folder name" required maxlength="100"><button class="button button-quiet button-small" type="submit">＋ Folder</button></form>
+        <div class="documents-browser-actions" data-document-create-menu>
+          <div class="note-create-options" data-document-create-options>
+            <button class="button button-quiet button-small" type="button" data-browse-documents>↑ Upload</button>
+            <button class="button button-quiet button-small" type="button" data-start-document-create="folder">▰ Folder</button>
+            <button class="button button-quiet button-small" type="button" data-start-document-create="document">＋ New doc</button>
+          </div>
+          <form class="note-create-entry" data-create-document-folder-form hidden>
+            <label class="sr-only" for="new-document-folder">New folder name</label>
+            <input id="new-document-folder" name="name" aria-label="New folder name" placeholder="New folder name" required maxlength="100">
+            <div class="note-create-entry-actions">
+              <button class="button button-quiet button-small" type="button" data-cancel-document-create>Cancel</button>
+              <button class="button button-primary button-small" type="submit">Create folder</button>
+            </div>
+          </form>
+          <form class="note-create-entry" data-create-document-form hidden>
+            <label class="sr-only" for="new-document-title">New document name</label>
+            <input id="new-document-title" name="name" aria-label="New document name" placeholder="New document name" required maxlength="100">
+            <label for="new-document-format">Document type</label>
+            <select id="new-document-format" name="format">
+              <option value="docx">Word document (.docx)</option>
+              <option value="xlsx">Spreadsheet (.xlsx)</option>
+              <option value="pptx">Presentation (.pptx)</option>
+            </select>
+            <div class="note-create-entry-actions">
+              <button class="button button-quiet button-small" type="button" data-cancel-document-create>Cancel</button>
+              <button class="button button-primary button-small" type="submit">Create document</button>
+            </div>
+          </form>
           <input id="document-upload-input" class="document-upload-input" type="file" multiple>
           <p class="file-converter-help">Files up to 100 MB each. Drop files here to upload.</p>
         </div>
@@ -713,6 +820,22 @@ function renderDocumentsWorkspace() {
       </aside>
       <section class="notes-editor documents-preview section-card">${renderDocumentPreview()}</section>
       <div class="document-drop-overlay" aria-hidden="true"><span>Drop files to upload</span></div>
+      <dialog id="document-move-dialog" class="form-dialog">
+        <form data-move-document-form>
+          <div class="dialog-heading">
+            <div><span class="eyebrow">DOCUMENTS</span><h2>Move document</h2></div>
+            <button type="button" class="icon-button" data-close-dialog aria-label="Close">×</button>
+          </div>
+          <input type="hidden" name="source">
+          <p class="confirm-dialog-message" data-move-document-name></p>
+          <label>Move to<select name="folder"><option value="">All documents</option></select></label>
+          <p class="document-move-empty" data-move-document-empty hidden>No other document folders are available yet.</p>
+          <div class="dialog-actions">
+            <button type="button" class="button button-quiet" data-close-dialog>Cancel</button>
+            <button type="submit" class="button button-primary">Move document</button>
+          </div>
+        </form>
+      </dialog>
     </div>`;
   if (activeDocumentMode === "markdown") {
     documentViewer = window.createNotesViewer(
@@ -724,8 +847,30 @@ function renderDocumentsWorkspace() {
 
 async function openDocument(path) {
   cancelPendingDocumentOpen();
-  const file = documentIndex.files.find((item) => item.path === path);
-  if (!file) return;
+  let file = documentIndex.files.find((item) => item.path === path);
+  if (!file) {
+    await refreshDocumentBrowser();
+    file = documentIndex.files.find((item) => item.path === path);
+    if (!file) {
+      showToast("That document is no longer available. The file browser has been refreshed.");
+      return;
+    }
+  }
+  try {
+    const metadataResponse = await fetch(`/api/documents/metadata?path=${encodeURIComponent(path)}`);
+    const metadata = await metadataResponse.json();
+    if (metadataResponse.status === 404) {
+      await refreshDocumentBrowser();
+      showToast("That document was removed or moved outside Fieldnotes. The file browser has been refreshed.");
+      return;
+    }
+    if (!metadataResponse.ok) throw new Error(metadata.error || `Document request failed with status ${metadataResponse.status}.`);
+    file = { ...file, ...metadata };
+  } catch (error) {
+    console.error("Could not verify the stored document.", error);
+    showToast(error.message);
+    return;
+  }
   activeDocumentPath = path;
   activeDocumentMode = file.preview || (file.canEdit ? "office" : "download");
   activeDocumentContent = "";
@@ -752,10 +897,25 @@ async function openDocument(path) {
 
 async function openDocumentInCollabora(path) {
   cancelPendingDocumentOpen();
-  const file = documentIndex.files.find((item) => item.path === path);
+  let file = documentIndex.files.find((item) => item.path === path);
   if (!file?.canEdit) return;
   if (!collaboraIsAvailable()) {
     await openDocument(path);
+    return;
+  }
+  try {
+    const response = await fetch(`/api/documents/metadata?path=${encodeURIComponent(path)}`);
+    const metadata = await response.json();
+    if (response.status === 404) {
+      await refreshDocumentBrowser();
+      showToast("That document was removed or moved outside Fieldnotes. The file browser has been refreshed.");
+      return;
+    }
+    if (!response.ok) throw new Error(metadata.error || `Document request failed with status ${response.status}.`);
+    file = { ...file, ...metadata };
+  } catch (error) {
+    console.error("Could not verify the stored document.", error);
+    showToast(error.message);
     return;
   }
   activeDocumentPath = path;
@@ -780,7 +940,11 @@ async function editDocumentInCollabora() {
   try {
     const response = await fetch(`/api/documents/editor?path=${encodeURIComponent(activeDocumentPath)}`);
     const data = await response.json();
-    if (!response.ok) throw new Error(data.error || `Collabora request failed with status ${response.status}.`);
+    if (!response.ok) {
+      const error = new Error(data.error || `Collabora request failed with status ${response.status}.`);
+      error.status = response.status;
+      throw error;
+    }
     const actionUrl = new URL(data.actionUrl);
     actionUrl.searchParams.set("WOPISrc", data.wopiSrc);
     const form = document.createElement("form");
@@ -803,11 +967,102 @@ async function editDocumentInCollabora() {
     form.submit();
   } catch (error) {
     console.error("Could not open the document in Collabora.", error);
+    if (error.status === 404) {
+      activeDocumentPath = "";
+      activeDocumentMode = "";
+      activeDocumentContent = "";
+      await refreshDocumentBrowser();
+      showToast("That document was removed or moved outside Fieldnotes. The file browser has been refreshed.");
+      return;
+    }
     collaboraOpenError = error.message || "The Collabora server could not be reached.";
     activeDocumentMode = "collabora-error";
     renderDocumentsWorkspace();
   } finally {
     if (button?.isConnected) button.disabled = false;
+  }
+}
+
+function renderDocumentMoveFolderOptions(folders, currentFolder) {
+  const choices = [
+    { path: "", label: "All documents" },
+    ...folders.map((path) => ({
+      path,
+      label: `${"\u00a0\u00a0".repeat(path.split("/").length - 1)}${documentName(path)}`
+    }))
+  ].filter((folder) => folder.path !== currentFolder);
+  return choices.map((folder) =>
+    `<option value="${escapeHtml(folder.path)}">${escapeHtml(folder.label)}</option>`
+  ).join("");
+}
+
+async function openDocumentMoveDialog(path) {
+  const file = documentIndex.files.find((item) => item.path === path);
+  if (!file) {
+    await refreshDocumentBrowser();
+    showToast("That document is no longer available. The file browser has been refreshed.");
+    return;
+  }
+  try {
+    const response = await fetch("/api/documents/folders");
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || `Folder request failed with status ${response.status}.`);
+    if (!data || !Array.isArray(data.folders) || data.folders.some((folder) => typeof folder !== "string")) {
+      throw new Error("The server returned invalid document folders.");
+    }
+    const form = app.querySelector("#document-move-dialog form");
+    const currentFolder = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
+    const options = renderDocumentMoveFolderOptions(data.folders, currentFolder);
+    const select = form.elements.folder;
+    select.innerHTML = options;
+    const hasDestination = Boolean(options);
+    const submitButton = form.querySelector('[type="submit"]');
+    submitButton.disabled = !hasDestination;
+    form.querySelector("[data-move-document-empty]").hidden = hasDestination;
+    form.elements.source.value = path;
+    form.querySelector("[data-move-document-name]").textContent = `Move “${file.name}” to a different folder.`;
+    form.closest("dialog").showModal();
+  } catch (error) {
+    console.error("Could not load document move destinations.", error);
+    showToast(error.message);
+  }
+}
+
+async function moveDocumentFile(form) {
+  const sourcePath = form.elements.source.value;
+  const destinationFolder = form.elements.folder.value;
+  if (!sourcePath) return;
+  const submitButton = form.querySelector('[type="submit"]');
+  submitButton.disabled = true;
+  let moved = false;
+  try {
+    const response = await fetch("/api/documents/move", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ source: sourcePath, folder: destinationFolder })
+    });
+    const data = await response.json();
+    if (!response.ok) {
+      if (response.status === 404) {
+        form.closest("dialog").close();
+        await refreshDocumentBrowser();
+        showToast("The document or destination folder no longer exists. The file browser has been refreshed.");
+        return;
+      }
+      throw new Error(data.error || `Document move failed with status ${response.status}.`);
+    }
+    if (typeof data.path !== "string") throw new Error("The server returned an invalid document move result.");
+    moved = true;
+    form.closest("dialog").close();
+    if (activeDocumentPath === sourcePath) activeDocumentPath = data.path;
+    documentFolder = destinationFolder;
+    await renderDocuments();
+    showToast("Document moved.");
+  } catch (error) {
+    console.error(moved ? "The document moved, but the file browser could not be refreshed." : "Could not move document.", error);
+    showToast(moved ? `The document moved, but the file browser could not be refreshed: ${error.message}` : error.message);
+  } finally {
+    if (submitButton.isConnected) submitButton.disabled = false;
   }
 }
 
@@ -825,6 +1080,7 @@ async function createDocumentFolder(form) {
       body: JSON.stringify({ path })
     });
     const data = await response.json();
+    if (response.status === 404) await refreshDocumentBrowser();
     if (!response.ok) throw new Error(data.error || `Folder creation failed with status ${response.status}.`);
     form.reset();
     await renderDocuments();
@@ -832,6 +1088,36 @@ async function createDocumentFolder(form) {
   } catch (error) {
     console.error("Could not create document folder.", error);
     showToast(error.message);
+  }
+}
+
+async function createCollaboraDocument(form) {
+  const submitButton = form.querySelector('[type="submit"]');
+  submitButton.disabled = true;
+  try {
+    const format = form.elements.format.value;
+    const typeLabel = { docx: "Word document", xlsx: "spreadsheet", pptx: "presentation" }[format];
+    if (!typeLabel) throw new Error("Choose a supported Collabora document type.");
+    const response = await fetch("/api/documents/create", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: form.elements.name.value.trim(), folder: documentFolder, format })
+    });
+    const data = await response.json();
+    if (response.status === 404) await refreshDocumentBrowser();
+    if (!response.ok) throw new Error(data.error || `Document creation failed with status ${response.status}.`);
+    if (typeof data.path !== "string") throw new Error("The server returned an invalid document creation result.");
+    form.reset();
+    activeDocumentPath = data.path;
+    activeDocumentMode = "";
+    await renderDocuments();
+    if (collaboraIsAvailable()) await openDocumentInCollabora(data.path);
+    showToast(`Blank ${typeLabel} created.`);
+  } catch (error) {
+    console.error("Could not create a blank document.", error);
+    showToast(error.message);
+  } finally {
+    if (submitButton.isConnected) submitButton.disabled = false;
   }
 }
 
@@ -872,6 +1158,11 @@ async function deleteDocument(path) {
   try {
     const response = await fetch(`/api/documents/file?path=${encodeURIComponent(path)}`, { method: "DELETE" });
     const data = await response.json();
+    if (response.status === 404) {
+      await refreshDocumentBrowser();
+      showToast("The document was already removed outside Fieldnotes. The file browser has been refreshed.");
+      return;
+    }
     if (!response.ok) throw new Error(data.error || `Delete failed with status ${response.status}.`);
     if (activeDocumentPath === path) {
       activeDocumentPath = "";
@@ -891,6 +1182,11 @@ async function deleteDocumentFolder(path) {
   try {
     const response = await fetch(`/api/documents/folder?path=${encodeURIComponent(path)}`, { method: "DELETE" });
     const data = await response.json();
+    if (response.status === 404) {
+      await refreshDocumentBrowser();
+      showToast("The folder was already removed outside Fieldnotes. The file browser has been refreshed.");
+      return;
+    }
     if (!response.ok) throw new Error(data.error || `Folder deletion failed with status ${response.status}.`);
     if (documentFolder === path || documentFolder.startsWith(`${path}/`)) {
       documentFolder = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
@@ -1006,17 +1302,130 @@ async function fetchNotesIndex() {
   return data;
 }
 
+async function saveNoteBeforeChange() {
+  if (!noteIsDirty) {
+    if (noteMissingOnDisk) {
+      activeNotePath = "";
+      activeNoteContent = "";
+      noteMissingOnDisk = false;
+    }
+    return true;
+  }
+  const saved = await saveActiveNote();
+  if (saved) return true;
+  if (!noteMissingOnDisk) return false;
+  const discard = await confirmAction(
+    "This note was removed",
+    "Your unsaved draft is still in the editor. Export it before continuing if you want to keep a copy.",
+    "Discard draft"
+  );
+  if (!discard) return false;
+  activeNotePath = "";
+  activeNoteContent = "";
+  noteIsDirty = false;
+  noteMissingOnDisk = false;
+  return true;
+}
+
+async function refreshNotesBrowser(showSuccess = false) {
+  try {
+    const data = await fetchNotesIndex();
+    if (page !== "notes") return;
+    notesIndex = data;
+
+    const previousFolder = currentNoteFolder;
+    while (currentNoteFolder && !notesIndex.folders.includes(currentNoteFolder)) {
+      currentNoteFolder = currentNoteFolder.includes("/")
+        ? currentNoteFolder.slice(0, currentNoteFolder.lastIndexOf("/"))
+        : "";
+    }
+
+    const activeNoteExists = !activeNotePath || notesIndex.files.some((file) => file.path === activeNotePath);
+    const activeNoteRemoved = activeNotePath && !activeNoteExists;
+    if (activeNoteRemoved && noteIsDirty) {
+      const firstNotice = !noteMissingOnDisk;
+      noteMissingOnDisk = true;
+      const status = document.querySelector("#note-save-status");
+      if (status) status.textContent = "Missing on disk — draft kept";
+      if (firstNotice) showToast("This note was removed outside Fieldnotes. Your unsaved draft is still in the editor.");
+    } else if (activeNoteRemoved) {
+      activeNotePath = "";
+      activeNoteContent = "";
+      noteIsDirty = false;
+      noteMissingOnDisk = false;
+      renderNotesWorkspace();
+      showToast("The open note was removed outside Fieldnotes. The file browser has been refreshed.");
+      return;
+    }
+
+    if (currentNoteFolder !== previousFolder) {
+      renderNotesWorkspace();
+      showToast("The current folder was removed outside Fieldnotes. Showing its nearest available parent.");
+      return;
+    }
+    if (noteSearchQuery.trim()) {
+      noteSearchRequestId += 1;
+      await performNoteSearch();
+    } else {
+      const list = app.querySelector("#notes-list");
+      if (list) list.innerHTML = renderNoteList();
+      const itemCount = notesIndex.folders.filter((folder) => {
+        const parent = folder.includes("/") ? folder.slice(0, folder.lastIndexOf("/")) : "";
+        return parent === currentNoteFolder;
+      }).length + notesIndex.files.filter((file) => {
+        const parent = file.path.includes("/") ? file.path.slice(0, file.path.lastIndexOf("/")) : "";
+        return parent === currentNoteFolder;
+      }).length;
+      const count = app.querySelector(".notes-browser-count");
+      if (count) count.textContent = `${itemCount} ${itemCount === 1 ? "item" : "items"}`;
+    }
+    if (showSuccess) showToast("Notes refreshed.");
+  } catch (error) {
+    console.error("Could not refresh the notes file browser.", error);
+    showToast(`Could not refresh notes: ${error.message}`);
+  }
+}
+
 async function renderNotes(openNotePath = "") {
   app.innerHTML = `<div class="loading-state">Loading your Markdown notes…</div>`;
   try {
     notesIndex = await fetchNotesIndex();
     if (page !== "notes") return;
+    while (currentNoteFolder && !notesIndex.folders.includes(currentNoteFolder)) {
+      currentNoteFolder = currentNoteFolder.includes("/")
+        ? currentNoteFolder.slice(0, currentNoteFolder.lastIndexOf("/"))
+        : "";
+    }
+    const activeNoteRemoved = activeNotePath && !notesIndex.files.some((file) => file.path === activeNotePath);
+    if (activeNoteRemoved) {
+      if (noteIsDirty) noteMissingOnDisk = true;
+      else {
+        activeNotePath = "";
+        activeNoteContent = "";
+        noteMissingOnDisk = false;
+      }
+    }
     renderNotesWorkspace();
+    if (activeNoteRemoved) {
+      showToast(noteIsDirty
+        ? "This note was removed outside Fieldnotes. Your unsaved draft is still in the editor."
+        : "The open note was removed outside Fieldnotes. The file browser has been refreshed.");
+    }
     if (openNotePath) await openNote(openNotePath);
   } catch (error) {
     console.error("Could not load Markdown notes.", error);
     app.innerHTML = `<section class="section-card"><div class="section-heading"><div><h2>Notes are unavailable</h2><p>${escapeHtml(error.message)}</p></div></div><div class="assignment-list"><button class="button button-primary" data-retry-notes>Try again</button></div></section>`;
   }
+}
+
+function renderNoteMoveFolderOptions(selectedFolder) {
+  const folders = notesIndex.folders.map((folder) => {
+    const depth = folder.split("/").length - 1;
+    const name = folder.slice(folder.lastIndexOf("/") + 1);
+    const label = `${"\u00a0\u00a0".repeat(depth)}${name}`;
+    return `<option value="${escapeHtml(folder)}" ${folder === selectedFolder ? "selected" : ""}>${escapeHtml(label)}</option>`;
+  }).join("");
+  return `<option value="" ${selectedFolder ? "" : "selected"}>All notes</option>${folders}`;
 }
 
 function renderNotesWorkspace() {
@@ -1058,13 +1467,34 @@ function renderNotesWorkspace() {
           <strong>Notes</strong>
           <div class="notes-browser-actions">
             <span class="notes-browser-count">${noteItemCount} ${noteItemCount === 1 ? "item" : "items"}</span>
+            <button class="icon-button file-browser-refresh" type="button" data-refresh-notes-browser aria-label="Refresh notes" title="Refresh notes">↻</button>
             <button class="notes-collapse-button" type="button" data-toggle-note-browser aria-controls="notes-browser" aria-expanded="true" aria-label="Hide file browser" title="Hide file browser">×</button>
           </div>
         </div>
         <label class="note-search-label" for="notes-search">Search this folder and subfolders</label>
         <input id="notes-search" type="search" value="${escapeHtml(noteSearchQuery)}" placeholder="Search notes…" autocomplete="off">
-        <form class="note-create-form" data-create-folder-form><input name="name" aria-label="New folder name" placeholder="New folder name" required maxlength="80"><button class="button button-quiet button-small" type="submit">＋ Folder</button></form>
-        <form class="note-create-form" data-create-note-form><input name="name" aria-label="New note title" placeholder="New note title" required maxlength="100"><button class="button button-primary button-small" type="submit">＋ Note</button></form>
+        <div class="note-create-menu" data-note-create-menu>
+          <div class="note-create-options" data-note-create-options>
+            <button class="button button-quiet button-small" type="button" data-start-note-create="note">＋ Note</button>
+            <button class="button button-quiet button-small" type="button" data-start-note-create="folder">▰ Folder</button>
+          </div>
+          <form class="note-create-entry" data-create-note-form hidden>
+            <label class="sr-only" for="new-note-title">New note title</label>
+            <input id="new-note-title" name="name" aria-label="New note title" placeholder="New note title" required maxlength="100">
+            <div class="note-create-entry-actions">
+              <button class="button button-quiet button-small" type="button" data-cancel-note-create>Cancel</button>
+              <button class="button button-primary button-small" type="submit">Create note</button>
+            </div>
+          </form>
+          <form class="note-create-entry" data-create-folder-form hidden>
+            <label class="sr-only" for="new-note-folder">New folder name</label>
+            <input id="new-note-folder" name="name" aria-label="New folder name" placeholder="New folder name" required maxlength="80">
+            <div class="note-create-entry-actions">
+              <button class="button button-quiet button-small" type="button" data-cancel-note-create>Cancel</button>
+              <button class="button button-primary button-small" type="submit">Create folder</button>
+            </div>
+          </form>
+        </div>
         <div class="notes-folder-navigation">
           <button class="notes-parent-button" type="button" ${currentNoteFolder ? `data-open-note-folder="${escapeHtml(parentFolder)}"` : "disabled"} aria-label="Go to parent folder">← Back</button>
           <nav class="notes-breadcrumbs" aria-label="Current folder">
@@ -1085,7 +1515,7 @@ function renderNotesWorkspace() {
               <button class="text-button" data-export-note>↓ Export note.md</button>
               <button class="text-button" data-refresh-notes>↻ Refresh</button>
               <button class="text-button" data-save-note title="Save (${modKey}+S)" aria-keyshortcuts="${modAriaKey}+S">Save</button>
-              <span class="note-save-status" id="note-save-status" role="status">Saved</span>
+              <span class="note-save-status" id="note-save-status" role="status">${noteMissingOnDisk ? "Missing on disk — draft kept" : noteIsDirty ? "Unsaved" : "Saved"}</span>
             </div>
             <div class="note-formatting-toolbar" role="toolbar" aria-label="Text formatting">
               <button class="note-toolbar-button" type="button" data-note-command="heading1" aria-label="Heading 1" title="Heading 1 (${modKey}+${altKey}+1)" aria-keyshortcuts="${modAriaKey}+Alt+1">H1</button>
@@ -1106,6 +1536,22 @@ function renderNotesWorkspace() {
           <button class="notes-show-files" type="button" data-toggle-note-browser aria-controls="notes-browser" aria-expanded="${noteBrowserVisible}">☰ Show files</button>
           <span aria-hidden="true">✎</span><h2>Pick a note to start reading</h2><p>Create a note or open a Markdown file from the list.</p></div>`}
       </section>
+      <div class="note-drop-overlay" aria-hidden="true"><span>Drop .md files to import into this folder</span></div>
+      <dialog id="note-move-dialog" class="form-dialog">
+        <form data-move-note-form>
+          <div class="dialog-heading">
+            <div><span class="eyebrow">NOTES</span><h2>Move note</h2></div>
+            <button type="button" class="icon-button" data-close-dialog aria-label="Close">×</button>
+          </div>
+          <input type="hidden" name="source">
+          <p class="confirm-dialog-message" data-move-note-name></p>
+          <label>Move to<select name="folder">${renderNoteMoveFolderOptions(currentNoteFolder)}</select></label>
+          <div class="dialog-actions">
+            <button type="button" class="button button-quiet" data-close-dialog>Cancel</button>
+            <button type="submit" class="button button-primary">Move note</button>
+          </div>
+        </form>
+      </dialog>
     </div>`;
   if (activeNotePath) {
     const editorElement = app.querySelector("#note-wysiwyg");
@@ -1189,6 +1635,7 @@ function renderNoteList() {
           <strong>${escapeHtml(result.name)}</strong><small>${escapeHtml(result.path)}</small>
           ${result.matches.map((match) => `<span>Line ${match.line}: ${escapeHtml(match.text)}</span>`).join("")}
         </button>
+        <button class="icon-button note-move-button" type="button" data-move-note="${escapeHtml(result.path)}" aria-label="Move note ${escapeHtml(result.name)}" title="Move note">↪</button>
         ${renderNotePinButton(result.path)}
         <button class="icon-button note-delete-button" type="button" data-delete-note="${escapeHtml(result.path)}" aria-label="Delete note ${escapeHtml(result.name)}" title="Delete note">×</button>
       </div>`).join("")}`;
@@ -1217,6 +1664,7 @@ function renderNoteList() {
       <button class="note-list-item ${file.path === activeNotePath ? "selected" : ""}" data-open-note="${escapeHtml(file.path)}">
         <span class="note-file-icon" aria-hidden="true">▤</span><span class="note-list-copy"><strong>${escapeHtml(file.name)}</strong><small>${new Date(file.modified * 1000).toLocaleDateString()}</small></span>
       </button>
+      <button class="icon-button note-move-button" type="button" data-move-note="${escapeHtml(file.path)}" aria-label="Move note ${escapeHtml(file.name)}" title="Move note">↪</button>
       ${renderNotePinButton(file.path)}
       <button class="icon-button note-delete-button" type="button" data-delete-note="${escapeHtml(file.path)}" aria-label="Delete note ${escapeHtml(file.name)}" title="Delete note">×</button>
     </div>`).join("");
@@ -1324,7 +1772,7 @@ async function createNoteFile(form) {
     showToast("Enter a note title with at least one letter or number.");
     return;
   }
-  if (!await saveActiveNote()) return;
+  if (!await saveNoteBeforeChange()) return;
   const path = joinNotePath(currentNoteFolder, `${filename}.md`);
   try {
     const response = await fetch("/api/notes/files", {
@@ -1344,18 +1792,154 @@ async function createNoteFile(form) {
   }
 }
 
+async function importMarkdownNotes(files) {
+  const droppedFiles = [...files];
+  const markdownFiles = droppedFiles.filter((file) => file.name.toLowerCase().endsWith(".md"));
+  const skippedCount = droppedFiles.length - markdownFiles.length;
+  if (!markdownFiles.length) {
+    showToast("Drop Markdown (.md) files to import notes.");
+    return;
+  }
+  if (!noteMissingOnDisk && !await saveActiveNote()) return;
+
+  const folder = currentNoteFolder;
+  let importedCount = 0;
+  const failures = [];
+  for (const file of markdownFiles) {
+    try {
+      if (file.size > MAX_NOTE_IMPORT_FILE_SIZE) {
+        throw new Error("File is larger than the 2 MB note import limit.");
+      }
+      const baseName = file.name
+        .replace(/\.md$/i, "")
+        .trim()
+        .replace(/\s+/g, "-")
+        .replace(/[^\p{L}\p{N}._-]/gu, "")
+        .replace(/-+/g, "-")
+        .replace(/^\.+|\.+$/g, "");
+      if (!baseName) throw new Error("Filename must contain at least one letter or number.");
+
+      const payload = {
+        path: joinNotePath(folder, `${baseName}.md`),
+        content: await file.text()
+      };
+      const body = JSON.stringify(payload);
+      if (new TextEncoder().encode(body).byteLength > MAX_NOTE_IMPORT_REQUEST_SIZE) {
+        throw new Error("File content is too large to import as a note.");
+      }
+      const response = await fetch("/api/notes/files", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || `Import failed with status ${response.status}.`);
+      importedCount += 1;
+    } catch (error) {
+      console.error(`Could not import Markdown note "${file.name}".`, error);
+      failures.push(`${file.name}: ${error.message}`);
+    }
+  }
+
+  if (importedCount) {
+    try {
+      notesIndex = await fetchNotesIndex();
+      if (page === "notes") renderNotesWorkspace();
+    } catch (error) {
+      console.error("Markdown notes imported, but the notes list could not be refreshed.", error);
+      showToast(`Imported ${importedCount} note${importedCount === 1 ? "" : "s"}, but the notes list could not be refreshed: ${error.message}`);
+      return;
+    }
+  }
+  if (failures.length) {
+    const skippedMessage = skippedCount ? ` ${skippedCount} non-Markdown file${skippedCount === 1 ? " was" : "s were"} skipped.` : "";
+    showToast(`${importedCount} of ${markdownFiles.length} notes imported.${skippedMessage} ${failures[0]}`);
+  } else {
+    showToast(`${importedCount} Markdown note${importedCount === 1 ? "" : "s"} imported.${skippedCount ? ` ${skippedCount} non-Markdown file${skippedCount === 1 ? " was" : "s were"} skipped.` : ""}`);
+  }
+}
+
+function openNoteMoveDialog(path) {
+  const file = notesIndex.files.find((item) => item.path === path);
+  if (!file) {
+    showToast("That note could not be found.");
+    return;
+  }
+  const form = app.querySelector("#note-move-dialog form");
+  form.elements.source.value = path;
+  form.elements.folder.value = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
+  form.querySelector("[data-move-note-name]").textContent = `Move “${file.name}” to a different folder.`;
+  form.closest("dialog").showModal();
+}
+
+async function moveNoteFile(form) {
+  const sourcePath = form.elements.source.value;
+  const destinationFolder = form.elements.folder.value;
+  if (!sourcePath || !await saveNoteBeforeChange()) return;
+
+  const submitButton = form.querySelector('[type="submit"]');
+  submitButton.disabled = true;
+  let moved = false;
+  try {
+    const response = await fetch("/api/notes/move", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ source: sourcePath, folder: destinationFolder })
+    });
+    const data = await response.json();
+    if (response.status === 404) {
+      form.closest("dialog").close();
+      await refreshNotesBrowser();
+      showToast("The note or destination folder no longer exists. The file browser has been refreshed.");
+      return;
+    }
+    if (!response.ok) throw new Error(data.error || `Note move failed with status ${response.status}.`);
+    if (typeof data.path !== "string" || typeof data.content !== "string") {
+      throw new Error("The server returned an invalid note move result.");
+    }
+    moved = true;
+    form.closest("dialog").close();
+    if (activeNotePath === sourcePath) {
+      activeNotePath = data.path;
+      activeNoteContent = data.content;
+      noteIsDirty = false;
+      noteMissingOnDisk = false;
+    }
+    const pinnedNotes = workspace.pinnedNotes.map((path) => path === sourcePath ? data.path : path);
+    const pinsChanged = pinnedNotes.some((path, index) => path !== workspace.pinnedNotes[index]);
+    workspace.pinnedNotes = pinnedNotes;
+    currentNoteFolder = destinationFolder;
+    resetNoteSearch();
+    if (pinsChanged && !await persistWorkspace()) return;
+    notesIndex = await fetchNotesIndex();
+    renderNotesWorkspace();
+    showToast("Note moved.");
+  } catch (error) {
+    console.error(moved ? "The note moved, but the notes workspace could not be refreshed." : "Could not move Markdown note.", error);
+    showToast(moved ? `The note moved, but the notes workspace could not be refreshed: ${error.message}` : error.message);
+  } finally {
+    if (submitButton.isConnected) submitButton.disabled = false;
+  }
+}
+
 async function deleteNoteFile(path) {
   const filename = path.split("/").pop()?.replace(/\.md$/i, "") || path;
   if (!await confirmAction("Delete note?", `Permanently delete "${filename}"? This cannot be undone.`, "Delete note")) return;
-  if (activeNotePath === path && !await saveActiveNote()) return;
+  if (activeNotePath === path && !await saveNoteBeforeChange()) return;
   try {
     const response = await fetch(`/api/notes/file?path=${encodeURIComponent(path)}`, { method: "DELETE" });
     const data = await response.json();
+    if (response.status === 404) {
+      await refreshNotesBrowser();
+      showToast("The note was already removed outside Fieldnotes. The file browser has been refreshed.");
+      return;
+    }
     if (!response.ok) throw new Error(data.error || `Note deletion failed with status ${response.status}.`);
     if (activeNotePath === path) {
       activeNotePath = "";
       activeNoteContent = "";
       noteIsDirty = false;
+      noteMissingOnDisk = false;
     }
     const pinnedNotes = workspace.pinnedNotes.filter((item) => item !== path);
     resetNoteSearch();
@@ -1380,15 +1964,21 @@ async function deleteNoteFolder(path) {
   const contents = `${noteCount} ${noteCount === 1 ? "note" : "notes"} and ${folderCount} ${folderCount === 1 ? "subfolder" : "subfolders"}`;
   if (!await confirmAction("Delete folder?", `Permanently delete "${folderName}" and everything inside it, including ${contents}? This cannot be undone.`, "Delete folder")) return;
   const activeNoteIsInside = activeNotePath.startsWith(folderPrefix);
-  if (activeNoteIsInside && !await saveActiveNote()) return;
+  if (activeNoteIsInside && !await saveNoteBeforeChange()) return;
   try {
     const response = await fetch(`/api/notes/folder?path=${encodeURIComponent(path)}`, { method: "DELETE" });
     const data = await response.json();
+    if (response.status === 404) {
+      await refreshNotesBrowser();
+      showToast("The folder was already removed outside Fieldnotes. The file browser has been refreshed.");
+      return;
+    }
     if (!response.ok) throw new Error(data.error || `Folder deletion failed with status ${response.status}.`);
     if (activeNoteIsInside) {
       activeNotePath = "";
       activeNoteContent = "";
       noteIsDirty = false;
+      noteMissingOnDisk = false;
     }
     if (currentNoteFolder === path || currentNoteFolder.startsWith(folderPrefix)) {
       currentNoteFolder = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
@@ -1409,14 +1999,22 @@ async function deleteNoteFolder(path) {
 }
 
 async function openNote(path) {
-  if (activeNotePath && !await saveActiveNote()) return;
+  if (activeNotePath && !await saveNoteBeforeChange()) return;
   try {
     const response = await fetch(`/api/notes/file?path=${encodeURIComponent(path)}`);
     const data = await response.json();
-    if (!response.ok) throw new Error(data.error || `Note request failed with status ${response.status}.`);
+    if (!response.ok) {
+      if (response.status === 404) {
+        await refreshNotesBrowser();
+        showToast("That note was removed or moved outside Fieldnotes. The file browser has been refreshed.");
+        return;
+      }
+      throw new Error(data.error || `Note request failed with status ${response.status}.`);
+    }
     activeNotePath = data.path;
     activeNoteContent = data.content;
     noteIsDirty = false;
+    noteMissingOnDisk = false;
     currentNoteFolder = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
     if (window.matchMedia("(max-width: 700px)").matches) noteBrowserVisible = false;
     resetNoteSearch();
@@ -1469,6 +2067,7 @@ async function insertPastedImages(files, editor, path) {
 async function saveActiveNote() {
   await noteImageUploadPromise;
   clearTimeout(noteSaveTimer);
+  if (noteMissingOnDisk) return false;
   if (!activeNotePath || !noteIsDirty) return true;
   if (noteSavePromise) {
     try {
@@ -1489,7 +2088,11 @@ async function saveActiveNote() {
       body: JSON.stringify({ content })
     });
     const data = await response.json();
-    if (!response.ok) throw new Error(data.error || `Note save failed with status ${response.status}.`);
+    if (!response.ok) {
+      const error = new Error(data.error || `Note save failed with status ${response.status}.`);
+      error.status = response.status;
+      throw error;
+    }
   })();
   try {
     await noteSavePromise;
@@ -1500,8 +2103,15 @@ async function saveActiveNote() {
     return !noteIsDirty;
   } catch (error) {
     console.error("Could not save Markdown note.", error);
-    if (status) status.textContent = "Save failed";
-    showToast(error.message);
+    if (error.status === 404) {
+      noteMissingOnDisk = true;
+      if (status) status.textContent = "Missing on disk — draft kept";
+      showToast("This note was removed outside Fieldnotes. Your unsaved draft is still in the editor.");
+      void refreshNotesBrowser();
+    } else {
+      if (status) status.textContent = "Save failed";
+      showToast(error.message);
+    }
     return false;
   } finally {
     noteSavePromise = null;
@@ -1509,7 +2119,7 @@ async function saveActiveNote() {
 }
 
 async function downloadActiveNote() {
-  if (!activeNotePath || !await saveActiveNote()) return;
+  if (!activeNotePath || (!noteMissingOnDisk && !await saveActiveNote())) return;
   const filename = activeNotePath.split("/").pop() || "note.md";
   const blob = new Blob([activeNoteContent], { type: "text/markdown;charset=utf-8" });
   const url = URL.createObjectURL(blob);
@@ -3617,6 +4227,44 @@ document.addEventListener("click", async (event) => {
   }
   const target = event.target.closest("button, a, [data-close-dialog]");
   if (!target) return;
+  if (target.dataset.startDocumentCreate) {
+    const menu = target.closest("[data-document-create-menu]");
+    menu.querySelector("[data-document-create-options]").hidden = true;
+    const form = target.dataset.startDocumentCreate === "folder"
+      ? menu.querySelector("[data-create-document-folder-form]")
+      : menu.querySelector("[data-create-document-form]");
+    form.hidden = false;
+    form.elements.name.focus();
+    return;
+  }
+  if (target.hasAttribute("data-cancel-document-create")) {
+    const menu = target.closest("[data-document-create-menu]");
+    menu.querySelectorAll(".note-create-entry").forEach((form) => {
+      form.reset();
+      form.hidden = true;
+    });
+    menu.querySelector("[data-document-create-options]").hidden = false;
+    menu.querySelector("[data-start-document-create]").focus();
+    return;
+  }
+  if (target.dataset.startNoteCreate) {
+    const menu = target.closest("[data-note-create-menu]");
+    menu.querySelector("[data-note-create-options]").hidden = true;
+    const form = menu.querySelector(`[data-create-${target.dataset.startNoteCreate}-form]`);
+    form.hidden = false;
+    form.elements.name.focus();
+    return;
+  }
+  if (target.hasAttribute("data-cancel-note-create")) {
+    const menu = target.closest("[data-note-create-menu]");
+    menu.querySelectorAll(".note-create-entry").forEach((form) => {
+      form.reset();
+      form.hidden = true;
+    });
+    menu.querySelector("[data-note-create-options]").hidden = false;
+    menu.querySelector("[data-start-note-create]").focus();
+    return;
+  }
   if (target.hasAttribute("data-toggle-quiz-class")) {
     const groupKey = target.dataset.toggleQuizClass;
     const collapsed = !collapsedQuizClassGroups.has(groupKey);
@@ -3772,6 +4420,14 @@ document.addEventListener("click", async (event) => {
     await renderDocuments();
     return;
   }
+  if (target.hasAttribute("data-refresh-document-browser")) {
+    await refreshDocumentBrowser(true);
+    return;
+  }
+  if (target.dataset.moveDocument) {
+    await openDocumentMoveDialog(target.dataset.moveDocument);
+    return;
+  }
   if (target.hasAttribute("data-browse-documents")) {
     app.querySelector("#document-upload-input")?.click();
     return;
@@ -3850,6 +4506,14 @@ document.addEventListener("click", async (event) => {
     currentNoteFolder = target.dataset.openNoteFolder;
     resetNoteSearch();
     renderNotesWorkspace();
+  }
+  if (target.hasAttribute("data-refresh-notes-browser")) {
+    await refreshNotesBrowser(true);
+    return;
+  }
+  if (target.dataset.moveNote) {
+    openNoteMoveDialog(target.dataset.moveNote);
+    return;
   }
   if (target.dataset.deleteNote) {
     await deleteNoteFile(target.dataset.deleteNote);
@@ -4131,6 +4795,16 @@ document.addEventListener("click", async (event) => {
 });
 
 document.addEventListener("submit", async (event) => {
+  if (event.target.matches("[data-move-document-form]")) {
+    event.preventDefault();
+    await moveDocumentFile(event.target);
+    return;
+  }
+  if (event.target.matches("[data-move-note-form]")) {
+    event.preventDefault();
+    await moveNoteFile(event.target);
+    return;
+  }
   if (event.target.matches("[data-subnet-calculator-form]")) {
     event.preventDefault();
     const form = event.target;
@@ -4176,6 +4850,11 @@ document.addEventListener("submit", async (event) => {
   if (event.target.matches("[data-create-document-folder-form]")) {
     event.preventDefault();
     await createDocumentFolder(event.target);
+    return;
+  }
+  if (event.target.matches("[data-create-document-form]")) {
+    event.preventDefault();
+    await createCollaboraDocument(event.target);
   }
 });
 
@@ -4402,6 +5081,48 @@ function documentDropLayout(event) {
     : null;
 }
 
+function noteDropLayout(event) {
+  const layout = app.querySelector(".notes-layout:not(.documents-layout)");
+  return page === "notes"
+    && layout
+    && event.target instanceof Node
+    && layout.contains(event.target)
+    && event.dataTransfer
+    && Array.from(event.dataTransfer.types).includes("Files")
+    ? layout
+    : null;
+}
+
+document.addEventListener("dragenter", (event) => {
+  const layout = noteDropLayout(event);
+  if (!layout) return;
+  event.preventDefault();
+  noteDragDepth += 1;
+  layout.classList.add("dragging-markdown");
+});
+
+document.addEventListener("dragover", (event) => {
+  if (!noteDropLayout(event)) return;
+  event.preventDefault();
+  event.dataTransfer.dropEffect = "copy";
+});
+
+document.addEventListener("dragleave", (event) => {
+  const layout = app.querySelector(".notes-layout:not(.documents-layout)");
+  if (page !== "notes" || !layout || !(event.target instanceof Node) || !layout.contains(event.target)) return;
+  noteDragDepth = Math.max(0, noteDragDepth - 1);
+  if (noteDragDepth === 0) layout.classList.remove("dragging-markdown");
+});
+
+document.addEventListener("drop", (event) => {
+  const layout = noteDropLayout(event);
+  if (!layout) return;
+  event.preventDefault();
+  noteDragDepth = 0;
+  layout.classList.remove("dragging-markdown");
+  void importMarkdownNotes(event.dataTransfer.files);
+});
+
 document.addEventListener("dragenter", (event) => {
   const layout = documentDropLayout(event);
   if (!layout) return;
@@ -4448,6 +5169,18 @@ async function initialize() {
     showToast(connectionUnavailable ? "Reconnect to load your workspace." : "Check that the Docker Compose app is running, then try again.");
   }
 }
+
+async function refreshFocusedFileBrowser() {
+  if (document.visibilityState !== "visible" || Date.now() - lastFileBrowserRefresh < 1500) return;
+  lastFileBrowserRefresh = Date.now();
+  if (page === "notes") await refreshNotesBrowser();
+  else if (page === "documents") await refreshDocumentBrowser();
+}
+
+window.addEventListener("focus", () => void refreshFocusedFileBrowser());
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") void refreshFocusedFileBrowser();
+});
 
 if ("serviceWorker" in navigator) {
   navigator.serviceWorker.register("/service-worker.js").catch((error) => {

@@ -52,7 +52,8 @@ Create the folders first and ensure Docker can write to them.
 - Organize classes, assignments, and calendar events.
 - Create, import, edit, and export quizzes. Resume saved attempts, review best
   results, and practice missed questions.
-- Write Markdown notes and browse documents by class.
+- Write Markdown notes, drag and drop `.md` files into Notes to import them, and
+  browse documents by class.
 - Convert Word documents and images to PDF.
 - Use the subnet calculator for IPv4 network, host-range, and broadcast details.
 - Customize the dashboard and choose from 15 color themes.
