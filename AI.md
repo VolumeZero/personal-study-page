@@ -1,33 +1,25 @@
 # Instructions for AI-Generated Fieldnotes Quizzes
 
-Use this guide whenever converting a worksheet, PDF, or other study material into a quiz for the Fieldnotes app. Quiz import/export uses a `.quiz` package (a ZIP archive) containing one `quiz.json` file and an optional `images/` folder.
+Use this guide whenever converting a worksheet, PDF, or other study material into a quiz for the Fieldnotes app. The preferred deliverable is a ready-to-import `.quiz` file. A raw `quiz.json` file is also importable.
 
 ## Output rules
 
-- Return valid UTF-8 JSON: use double quotes, no comments, and no trailing commas.
-- Treat the response as `quiz.json` content that belongs inside a `.quiz` package, not plaintext notes.
+- Create a downloadable `.quiz` ZIP package containing `quiz.json` whenever your tools support creating files.
+- If you cannot create a downloadable `.quiz`, return the raw valid UTF-8 JSON for `quiz.json` so the user can import it directly. Use double quotes, no comments, and no trailing commas.
+- Do not ask the user to build a ZIP, rename files, or manage package contents.
 - Preserve the source's question order and meaning. Do not invent, omit, or silently rewrite questions.
 - Do not include form-only fields such as a student's name unless they are actual study questions.
 - Use only answers explicitly provided by the source or that are unambiguous and reliably established.
 - If an answer key is missing, a question depends on unavailable course notes, or choices are ambiguous, do not present a guess as fact. Use `manualReview: true` and explain what the learner should check in `reviewPrompt`.
+- When a question depends on a figure or exhibit, use available tools to extract it from the supplied source or fetch it from an authorized, freely redistributable source when capable. Provide each image as a separate attachment, not inside the `.quiz` file.
+- For every question needing an image, tell the user which question it is and to attach the image after import using that question's Edit function. If you cannot obtain the image, say which question needs the user to supply one. Do not ask the user to modify the quiz file or package.
 - Add an `answerKeyNote` when the source has no answer key or when answers need verification. Keep uncertainty visible to the learner.
-- For images, use an `image` field whose value is a filename or relative path under `images/` inside the `.quiz` package (for example, `topology-q4.png` or `chapter1/topology-q4.png`).
-- When asked for a quiz file, output only the JSON object that should be saved as `quiz.json` inside the `.quiz` package, without Markdown fences or surrounding prose. Mention any unresolved answer-key issues separately if appropriate.
+- Do not add image fields to the generated quiz JSON; images are attached to questions in the app after import.
+- When asked for a quiz, prefer returning the completed `.quiz` file. If file creation is unavailable, return the raw JSON object without Markdown fences. If images are needed, add a separate note after the JSON identifying each question and its image; keep that note outside the JSON.
 
-## `.quiz` package layout
+## `.quiz` file
 
-Expected package structure:
-
-- `quiz.json` (required): quiz metadata and questions.
-- `images/` (optional): image assets referenced by questions.
-
-Example:
-
-- `my-quiz.quiz` (zip)
-  - `quiz.json`
-  - `images/`
-    - `network-topologies.png`
-    - `chapter1/diagram-a.jpg`
+A `.quiz` file is a ZIP package containing `quiz.json`. Create this file for the user when your tools support file creation. The app also imports raw `quiz.json` directly.
 
 ## Quiz object
 
@@ -45,12 +37,18 @@ Recommended optional quiz fields:
 
 Every question requires:
 
-- `type`: exactly `multiple-choice`, `boolean`, or `short-answer`.
+- `type`: exactly `multiple-choice`, `multiple-select`, `boolean`, or `short-answer`.
 - `text`: non-empty string containing the question.
 
 ### Multiple choice
 
 Include `options` as an array of at least two distinct strings. Set `answer` to the exact text of the one correct option. The app expects one choice, so use `manualReview` if the source makes more than one choice defensible.
+
+### Select all that apply
+
+Use `type: "multiple-select"` when more than one option is correct and the learner must tick every correct choice. Include `options` as an array of at least two distinct strings and `answer` as a non-empty array containing every correct option's exact text. The order of strings in `answer` does not matter. The learner must select the complete correct set; selecting only some correct choices or any incorrect choice is marked wrong (there is no partial credit).
+
+If the correct set is uncertain or ambiguous, use `manualReview: true` and explain what the learner should check in `reviewPrompt` instead of guessing.
 
 ### True / false
 
@@ -68,16 +66,14 @@ If the answer cannot be reliably determined, use `manualReview: true` instead of
 - `explanation`: short answer rationale or study note, shown with quiz results.
 - `manualReview`: boolean. Set to `true` to let the learner self-grade; an `answer` is not required.
 - `reviewPrompt`: guidance shown for a self-review question.
-- `image`: image filename or relative path under `images/` in the `.quiz` package (for example, `network-topologies.png` or `chapter1/diagram-a.jpg`).
-- `imageAlt`: short accessibility description of the image. Required when `image` is present.
 
-## Image usage rules
+## Image handling
 
-- Use `image` only when the source includes or clearly references an image that belongs with the question.
-- `image` must point to a file path under `images/` in the package, not an absolute machine path.
-- Never use remote URLs (`http://` or `https://`) in `image`.
-- The AI must not claim to create, copy, download, or move image files. It can only reference image files expected to exist in the package.
-- Do not invent missing images or paths. If an image is required but unavailable, omit `image`, use `manualReview: true`, and add a `reviewPrompt` telling the learner/author to place the file under `images/` and then set `image`.
+- When the source refers to an exhibit, keep its label or number in the question text so the user can match it to the correct question.
+- If available, extract the image from the supplied source or use an external image only when its reuse is authorized (for example, public domain, a redistribution license, or explicit permission). Do not bypass access restrictions or use images with unclear rights.
+- Provide obtained images separately from the quiz file. In your response, list the question number or text for each image and tell the user to open that quiz's Edit function, choose the matching question, and attach the image there. The image description should be filled in when prompted.
+- If an image cannot be obtained, still create the quiz and clearly identify the question that needs an image from the user. Do not add placeholder image references or instruct the user to edit ZIP contents.
+- If an answer cannot be confirmed from the provided material, use `manualReview: true` and add a `reviewPrompt` telling the learner exactly what to verify in the source or course notes. The user can confirm uncertain answers against their course material.
 
 ## Complete example
 
@@ -115,11 +111,16 @@ If the answer cannot be reliably determined, use `manualReview: true` instead of
     {
       "id": "q4",
       "type": "multiple-choice",
-      "text": "Which diagram shows a star topology?",
-      "image": "network-topologies.png",
-      "imageAlt": "Four network topology diagrams labeled A through D.",
+      "text": "Which diagram in Exhibit 1 shows a star topology?",
       "options": ["A", "B", "C", "D"],
       "answer": "B"
+    },
+    {
+      "id": "q5",
+      "type": "multiple-select",
+      "text": "Which are private IPv4 address ranges?",
+      "options": ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "192.0.2.0/24"],
+      "answer": ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"]
     }
   ]
 }
@@ -129,8 +130,8 @@ If the answer cannot be reliably determined, use `manualReview: true` instead of
 
 1. Check that the entire file parses as JSON.
 2. Check that each question has a supported `type` and non-empty `text`.
-3. Check that multiple-choice and boolean questions have at least two string `options`.
-4. For auto-graded questions, verify that `answer` is a string or an array of strings and, for choice questions, exactly matches one option.
-5. If `image` is present, verify it is a relative path under `images/` (not a URL or absolute machine path) and `imageAlt` is present.
+3. Check that multiple-choice, multiple-select, and boolean questions have at least two distinct string `options`.
+4. For auto-graded questions, verify that `answer` is a string or an array of strings. A multiple-choice answer must exactly match one option; a multiple-select answer must be a non-empty array of unique options and include the complete correct set.
+5. If questions need images, make sure your separate response note identifies each question and directs the user to attach its image through that question's Edit function after import.
 6. Use `manualReview: true` rather than fabricating a key for uncertain, ambiguous, or course-specific answers.
 7. Confirm the question count and order against the source material.

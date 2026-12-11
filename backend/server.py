@@ -753,10 +753,22 @@ def normalize_quiz_image_reference(value, field):
     return "/".join(parts)
 
 
+def validate_saved_quiz_answer(value, question, field):
+    if question.get("type") == "multiple-select":
+        if (
+            not isinstance(value, list)
+            or any(not isinstance(item, str) or item not in question.get("options", []) for item in value)
+            or len(set(value)) != len(value)
+        ):
+            raise ValueError(f"{field} must be an array of unique selected options.")
+        return
+    required_text(value, field, allow_empty=True)
+
+
 def validate_quiz_question(question, *, allow_empty_text):
     if not isinstance(question, dict):
         raise ValueError("Each question must be an object.")
-    if question.get("type") not in {"multiple-choice", "boolean", "short-answer"}:
+    if question.get("type") not in {"multiple-choice", "multiple-select", "boolean", "short-answer"}:
         raise ValueError("Question type is not available.")
     required_text(question.get("text", ""), "Question text", allow_empty=allow_empty_text)
     required_text(question.get("explanation", ""), "Question explanation", allow_empty=True)
@@ -771,6 +783,17 @@ def validate_quiz_question(question, *, allow_empty_text):
         raise ValueError("Question answers must be strings or an array of strings.")
     if "manualReview" in question and type(question["manualReview"]) is not bool:
         raise ValueError("Question manualReview must be true or false.")
+    if question.get("type") == "multiple-select" and not allow_empty_text:
+        if len(options) < 2 or len(set(options)) != len(options):
+            raise ValueError("Select-all-that-apply questions need at least two unique options.")
+        if question.get("manualReview") is not True:
+            if (
+                not isinstance(answer, list)
+                or not answer
+                or len(set(answer)) != len(answer)
+                or any(item not in options for item in answer)
+            ):
+                raise ValueError("Select-all-that-apply answers must be a non-empty array of unique options.")
     if "image" in question:
         normalize_quiz_image_reference(question["image"], "Question image")
         required_text(
@@ -1587,10 +1610,11 @@ def validate_workspace(data):
         answers = result.get("answers")
         if not isinstance(answers, list) or len(answers) != result["total"]:
             raise ValueError("Best quiz result answers must match the quiz question count.")
-        for answer in answers:
+        questions = next(quiz for quiz in quizzes if quiz["id"] == quiz_id)["questions"]
+        for answer, question in zip(answers, questions):
             if not isinstance(answer, dict):
                 raise ValueError("Each saved quiz answer must be an object.")
-            required_text(answer.get("value"), "Saved quiz answer", allow_empty=True)
+            validate_saved_quiz_answer(answer.get("value"), question, "Saved quiz answer")
             manual_correct = answer.get("manualCorrect")
             if manual_correct is not None and type(manual_correct) is not bool:
                 raise ValueError("Saved manual review grade must be true, false, or null.")
@@ -1637,10 +1661,10 @@ def validate_workspace(data):
         answers = progress.get("answers")
         if not isinstance(answers, list) or len(answers) != len(questions):
             raise ValueError("Paused quiz answers must match the quiz question count.")
-        for answer in answers:
+        for answer, question in zip(answers, questions):
             if not isinstance(answer, dict):
                 raise ValueError("Each paused quiz answer must be an object.")
-            required_text(answer.get("value"), "Paused quiz answer", allow_empty=True)
+            validate_saved_quiz_answer(answer.get("value"), question, "Paused quiz answer")
             manual_correct = answer.get("manualCorrect")
             if manual_correct is not None and type(manual_correct) is not bool:
                 raise ValueError("Paused manual review grade must be true, false, or null.")
@@ -1649,9 +1673,9 @@ def validate_workspace(data):
             if not isinstance(option_orders, list) or len(option_orders) != len(questions):
                 raise ValueError("Paused quiz option orders must match the quiz question count.")
             for question, options in zip(questions, option_orders):
-                if question["type"] != "multiple-choice":
+                if question["type"] not in {"multiple-choice", "multiple-select"}:
                     if options is not None:
-                        raise ValueError("Only multiple-choice questions can have shuffled option orders.")
+                        raise ValueError("Only choice questions can have shuffled option orders.")
                     continue
                 if (
                     not isinstance(options, list)
@@ -2245,13 +2269,22 @@ def validate_importable_quiz(quiz):
         validate_quiz_question(question, allow_empty_text=False)
         question_type = question.get("type")
         manual_review = question.get("manualReview") is True
-        if question_type in {"multiple-choice", "boolean"}:
+        if question_type in {"multiple-choice", "multiple-select", "boolean"}:
             options = question.get("options", [])
             if len(options) < 2 or len(set(options)) != len(options):
                 raise ValueError(f"Question {index} needs at least two unique options.")
         if question_type == "multiple-choice" and not manual_review:
             if question.get("answer") not in question.get("options", []):
                 raise ValueError(f"Question {index} answer must match one of its options.")
+        if question_type == "multiple-select" and not manual_review:
+            answer = question.get("answer")
+            if (
+                not isinstance(answer, list)
+                or not answer
+                or len(set(answer)) != len(answer)
+                or any(item not in question.get("options", []) for item in answer)
+            ):
+                raise ValueError(f"Question {index} answer must be a non-empty array of unique options.")
         if question_type == "boolean":
             if question.get("options") != ["True", "False"]:
                 raise ValueError(f"Question {index} must use options ['True', 'False'].")

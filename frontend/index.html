@@ -14,9 +14,9 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/styles.css?v=68">
+    <link rel="stylesheet" href="/styles.css?v=70">
     <script src="/notes-editor.bundle.js?v=5" defer></script>
-    <script src="/app.js?v=81" defer></script>
+    <script src="/app.js?v=84" defer></script>
   </head>
   <body>
     <div class="app-shell">
@@ -96,10 +96,9 @@
         <button type="button" class="icon-button" data-close-dialog aria-label="Close">×</button>
       </div>
       <ol class="quiz-help-steps">
-        <li><strong>Give the AI the instructions and source.</strong> Open or download <a href="/AI.md" target="_blank" rel="noopener">AI.md</a>, then provide it to your AI along with the PDF, worksheet, or notes you want to study.</li>
-        <li><strong>Ask for a Fieldnotes quiz package.</strong> For example: <span class="quiz-help-prompt">“Follow AI.md to turn the attached study material into a Fieldnotes quiz package. Return only the valid <code>quiz.json</code> content for a <code>.quiz</code> file.”</span></li>
-        <li><strong>Save as <code>.quiz</code>.</strong> Create a ZIP archive with <code>quiz.json</code> and optional <code>images/</code>, then rename the file extension to <code>.quiz</code>.</li>
-        <li><strong>Import it here.</strong> Open the quiz import dialog, choose a class and the <code>.quiz</code> file, then confirm with <em>Import quiz</em>. It is saved to the app’s SQLite database and image files are stored under server data.</li>
+        <li><strong>Give the AI the instructions and source.</strong> Open or download <a href="/AI.md" target="_blank" rel="noopener">AI.md</a>, then provide it with the PDF, worksheet, or notes you want to study.</li>
+        <li><strong>Ask it to create your quiz file.</strong> For example: <span class="quiz-help-prompt">“Follow AI.md and create a downloadable <code>.quiz</code> file from the attached study material. If you can’t create files, return valid raw <code>quiz.json</code> that I can import.”</span></li>
+        <li><strong>Import the file.</strong> Choose a class and select either the <code>.quiz</code> file or the raw <code>.json</code> file the AI returned, then choose <em>Import quiz</em>.</li>
       </ol>
       <div class="dialog-actions">
         <a class="button button-quiet" href="/AI.md" download="AI.md">Download AI.md</a>
@@ -114,10 +113,11 @@
         </div>
         <label>Assign to class<select name="classId"><option value="">Unassigned</option></select></label>
         <div class="quiz-import-file-picker">
-          <label class="button button-quiet button-small" for="quiz-file">Choose .quiz file <span>↗</span></label>
+          <label class="button button-quiet button-small" for="quiz-file">Choose .quiz or .json file <span>↗</span></label>
           <input id="quiz-file" name="file" class="file-input" type="file" accept=".quiz,.zip,.json,application/zip,application/json">
-          <span id="quiz-file-name" class="quiz-import-file-name" aria-live="polite">No .quiz file selected</span>
+          <span id="quiz-file-name" class="quiz-import-file-name" aria-live="polite">No quiz file selected</span>
         </div>
+        <p class="form-hint quiz-import-format-help">Supported formats: a <code>.quiz</code> package or a raw <code>.json</code> quiz file.</p>
         <div class="dialog-actions">
           <button type="button" class="button button-quiet button-small" data-quiz-help>.quiz creation guide</button>
           <button type="button" class="button button-quiet" data-close-dialog>Cancel</button>
