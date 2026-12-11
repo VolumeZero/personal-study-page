@@ -11,6 +11,7 @@ Use this guide whenever converting a worksheet, PDF, or other study material int
 - Do not include form-only fields such as a student's name unless they are actual study questions.
 - Use only answers explicitly provided by the source or that are unambiguous and reliably established.
 - If an answer key is missing, a question depends on unavailable course notes, or choices are ambiguous, do not present a guess as fact. Use `manualReview: true` and explain what the learner should check in `reviewPrompt`.
+- For self-review questions, set `manualReview` to `true` and omit `answer`; do not use `null` for either field. `manualReview` must be a boolean, and unanswered select-all questions still need the `multiple-select` type.
 - When a question depends on a figure or exhibit, use available tools to extract it from the supplied source or fetch it from an authorized, freely redistributable source when capable. If you obtain the image and can create a `.quiz` package, include the image in the package and link it to the question using the image fields below.
 - If you cannot obtain an image, or cannot package it, tell the user which question needs it and to attach it after import using that question's Edit function. Do not ask the user to modify the quiz file or package.
 - Add an `answerKeyNote` when the source has no answer key or when answers need verification. Keep uncertainty visible to the learner.
