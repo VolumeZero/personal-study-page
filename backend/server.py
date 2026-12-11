@@ -2250,6 +2250,16 @@ def delete_calendar_event(event_id):
     return result.rowcount > 0
 
 
+def quiz_answer_is_blank(answer):
+    if answer is None:
+        return True
+    if isinstance(answer, str):
+        return not answer.strip()
+    if isinstance(answer, list):
+        return not answer or all(isinstance(item, str) and not item.strip() for item in answer)
+    return False
+
+
 def validate_importable_quiz(quiz):
     if not isinstance(quiz, dict):
         raise ValueError("The quiz file must contain one JSON object.")
@@ -2266,6 +2276,9 @@ def validate_importable_quiz(quiz):
     if not isinstance(questions, list) or not questions:
         raise ValueError("Each quiz must contain a non-empty questions array.")
     for index, question in enumerate(questions, start=1):
+        if isinstance(question, dict) and quiz_answer_is_blank(question.get("answer")):
+            question.pop("answer", None)
+            question["manualReview"] = True
         validate_quiz_question(question, allow_empty_text=False)
         question_type = question.get("type")
         manual_review = question.get("manualReview") is True
@@ -2292,9 +2305,11 @@ def validate_importable_quiz(quiz):
                 raise ValueError(f"Question {index} answer must be True or False.")
         if question_type == "short-answer" and not manual_review:
             answer = question.get("answer")
-            if isinstance(answer, list) and not answer:
-                raise ValueError(f"Question {index} needs at least one accepted answer.")
-            if isinstance(answer, str) and not answer.strip():
+            if (
+                not isinstance(answer, (str, list))
+                or not answer
+                or (isinstance(answer, str) and not answer.strip())
+            ):
                 raise ValueError(f"Question {index} needs at least one accepted answer.")
 
 
