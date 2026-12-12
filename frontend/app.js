@@ -1528,6 +1528,10 @@ function renderNotesWorkspace() {
               <button class="note-toolbar-button" type="button" data-note-command="orderedList" aria-label="Numbered list" title="Numbered list (${modKey}+Shift+7)" aria-keyshortcuts="${modAriaKey}+Shift+7">1. List</button>
               <button class="note-toolbar-button" type="button" data-note-command="blockquote" aria-label="Blockquote" title="Blockquote (${modKey}+Shift+B)" aria-keyshortcuts="${modAriaKey}+Shift+B">Quote</button>
               <button class="note-toolbar-button" type="button" data-note-command="code" aria-label="Inline code" title="Inline code (${modKey}+E)" aria-keyshortcuts="${modAriaKey}+E">Code</button>
+              <button class="note-toolbar-button" type="button" data-note-command="insertTable" aria-label="Insert table" title="Insert a 3 by 3 table">▦ Table</button>
+              <button class="note-toolbar-button" type="button" data-note-command="addRowAfter" aria-label="Add row below" title="Add row below" disabled>+ Row</button>
+              <button class="note-toolbar-button" type="button" data-note-command="addColumnAfter" aria-label="Add column to the right" title="Add column to the right" disabled>+ Column</button>
+              <button class="note-toolbar-button" type="button" data-note-command="deleteTable" aria-label="Delete table" title="Delete table" disabled>Remove table</button>
             </div>
           </div>
           <div class="notes-editor-content">
@@ -1599,7 +1603,11 @@ function runNoteCommand(command) {
     bulletList: () => chain.toggleBulletList().run(),
     orderedList: () => chain.toggleOrderedList().run(),
     blockquote: () => chain.toggleBlockquote().run(),
-    code: () => chain.toggleCode().run()
+    code: () => chain.toggleCode().run(),
+    insertTable: () => chain.insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run(),
+    addRowAfter: () => chain.addRowAfter().run(),
+    addColumnAfter: () => chain.addColumnAfter().run(),
+    deleteTable: () => chain.deleteTable().run()
   };
   actions[command]?.();
   updateNoteToolbar();
@@ -1618,10 +1626,16 @@ function updateNoteToolbar() {
     ["blockquote", noteEditor.isActive("blockquote")],
     ["code", noteEditor.isActive("code")]
   ]);
+  const tableCommands = new Set(["addRowAfter", "addColumnAfter", "deleteTable"]);
+  const inTable = noteEditor.isActive("table");
   app.querySelectorAll(".note-toolbar-button[data-note-command]").forEach((button) => {
-    const active = activeCommands.get(button.dataset.noteCommand) ?? false;
-    button.classList.toggle("is-active", active);
-    button.setAttribute("aria-pressed", String(active));
+    const command = button.dataset.noteCommand;
+    if (activeCommands.has(command)) {
+      const active = activeCommands.get(command);
+      button.classList.toggle("is-active", active);
+      button.setAttribute("aria-pressed", String(active));
+    }
+    if (tableCommands.has(command)) button.disabled = !inTable;
   });
 }
 

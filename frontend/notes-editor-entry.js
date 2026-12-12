@@ -1,6 +1,7 @@
 import { Editor } from "@tiptap/core";
 import { Markdown } from "@tiptap/markdown";
 import Image from "@tiptap/extension-image";
+import { TableKit } from "@tiptap/extension-table";
 import StarterKit from "@tiptap/starter-kit";
 
 const MAX_PASTED_IMAGE_SIZE = 20 * 1024 * 1024;
@@ -63,7 +64,7 @@ function getPastedImageFiles(clipboardData) {
 }
 
 window.createNotesEditor = (element, initialValue, onChange, onImagePaste) => {
-  return new Editor({
+  const editor = new Editor({
     element,
     extensions: [
       StarterKit,
@@ -77,6 +78,7 @@ window.createNotesEditor = (element, initialValue, onChange, onImagePaste) => {
           alwaysPreserveAspectRatio: true
         }
       }),
+      TableKit,
       Markdown
     ],
     content: initialValue,
@@ -85,6 +87,12 @@ window.createNotesEditor = (element, initialValue, onChange, onImagePaste) => {
       attributes: { class: "tiptap-content" },
       handleKeyDown: (view, event) => {
         if (event.key !== "Tab") return false;
+        if (editor.isActive("table")) {
+          event.preventDefault();
+          if (event.shiftKey) editor.commands.goToPreviousCell();
+          else editor.commands.goToNextCell();
+          return true;
+        }
         event.preventDefault();
         view.dispatch(view.state.tr.insertText("\u00a0\u00a0\u00a0\u00a0"));
         return true;
@@ -104,6 +112,7 @@ window.createNotesEditor = (element, initialValue, onChange, onImagePaste) => {
     },
     onUpdate: ({ editor }) => onChange(editor.getMarkdown())
   });
+  return editor;
 };
 
 window.createNotesViewer = (element, initialValue) => {

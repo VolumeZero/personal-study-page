@@ -675,6 +675,7 @@ h1 { margin-bottom: 8px; font-size: clamp(29px, 3.2vw, 39px); line-height: 1.2; 
 .note-toolbar-button { min-width: 29px; height: 28px; padding: 0 7px; border: 1px solid transparent; border-radius: 5px; background: transparent; color: #c3ceda; cursor: pointer; font-size: 10px; }
 .note-toolbar-button:hover { border-color: #3a475a; background: #1e2b3d; color: var(--mint); }
 .note-toolbar-button.is-active { border-color: color-mix(in srgb, var(--mint) 68%, var(--line)); background: color-mix(in srgb, var(--mint) 12%, var(--panel)); color: var(--mint); }
+.note-toolbar-button:disabled { color: var(--faint); cursor: not-allowed; opacity: .5; }
 .note-document-actions .text-button { font-size: 10px; }
 .notes-editor-content { display: flex; flex: 1; min-width: 0; min-height: 0; }
 .note-wysiwyg { flex: 1; min-height: 0; height: 100%; overflow: auto; }
@@ -740,6 +741,7 @@ h1 { margin-bottom: 8px; font-size: clamp(29px, 3.2vw, 39px); line-height: 1.2; 
 .tiptap-content [data-resize-handle="top-right"], .tiptap-content [data-resize-handle="bottom-left"] { cursor: nesw-resize; }
 .tiptap-content table { width: 100%; border-collapse: collapse; }
 .tiptap-content th, .tiptap-content td { padding: 7px 9px; border: 1px solid #34445a; text-align: left; }
+.tiptap-content th p, .tiptap-content td p { max-width: none; margin: 0; }
 .tiptap-content th { background: #192538; color: #e4ebf3; }
 .note-editor-empty { display: grid; flex: 1; place-content: center; justify-items: center; padding: 30px; text-align: center; }
 .note-editor-empty > span { color: var(--mint); font-size: 23px; }
