@@ -265,6 +265,14 @@ a { color: inherit; text-decoration: none; }
 .breadcrumb strong { color: #dce5ef; font-weight: 500; }
 .crumb-slash { color: #47556a; }
 .topbar-right { display: flex; gap: 19px; align-items: center; }
+.topbar-username {
+  max-width: 180px;
+  overflow: hidden;
+  color: #9cabbc;
+  font: 500 11px var(--mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .local-badge { display: flex; align-items: center; gap: 8px; color: #9cabbc; font-size: 11px; }
 .local-badge span { width: 6px; height: 6px; margin: 0; }
 .avatar { width: 31px; height: 31px; display: grid; place-items: center; border: 1px solid #3a5261; border-radius: 50%; background: #1b303a; color: var(--mint); font: 500 10px var(--mono); }
@@ -1036,6 +1044,7 @@ dialog > .toast.visible {
   .local-badge { font-size: 0; gap: 0; }
   .local-badge span { width: 7px; height: 7px; }
   .topbar-right { gap: 12px; }
+  .topbar-username { max-width: 96px; }
   .page-content { padding: 28px 18px calc(100px + env(safe-area-inset-bottom)); }
   .page-content.notes-page-wide { padding: 28px 18px calc(100px + env(safe-area-inset-bottom)); }
   .page-content.documents-page-wide { padding: 28px 18px calc(100px + env(safe-area-inset-bottom)); }

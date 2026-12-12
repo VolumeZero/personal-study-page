@@ -6187,6 +6187,7 @@ function setAccountAvatar(username) {
   const profileMenu = document.querySelector("#profile-menu");
   const profileButton = document.querySelector("#profile-button");
   const profileName = document.querySelector("#profile-menu-name");
+  const topbarUsername = document.querySelector("#topbar-username");
   if (!profileMenu || !profileButton) return;
   const safeUsername = String(username || "").trim();
   const initials = safeUsername
@@ -6201,6 +6202,10 @@ function setAccountAvatar(username) {
   profileButton.setAttribute("aria-label", `${safeUsername} account menu`);
   profileButton.title = `${safeUsername} account menu`;
   if (profileName) profileName.textContent = safeUsername;
+  if (topbarUsername) {
+    topbarUsername.textContent = safeUsername;
+    topbarUsername.hidden = !safeUsername;
+  }
 }
 
 function renderAuthScreen(session) {
