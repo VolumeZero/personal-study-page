@@ -86,7 +86,7 @@ If the answer cannot be reliably determined, use `manualReview: true` instead of
   "category": "ICT / Networking",
   "description": "Review core networking terms.",
   "source": "Networking lecture notes",
-  "answerKeyNote": "One question refers to class notes and should be self-reviewed.",
+  "answerKeyNote": "One question refers to course notes and should be self-reviewed.",
   "questions": [
     {
       "id": "q1",
