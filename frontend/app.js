@@ -226,10 +226,12 @@ async function loadServerStatus() {
     document.querySelector("#server-disk-used").textContent = `${formatBytes(status.diskUsedBytes)} used`;
     document.querySelector("#server-disk-free").textContent = `${formatBytes(status.diskFreeBytes)} free`;
     document.querySelector("#server-database-size").textContent = formatBytes(status.databaseBytes);
+    document.querySelector("#sidebar-app-version").textContent = `APP v${status.version}`;
     document.querySelector("#server-disk-fill").style.width = `${diskPercent}%`;
     diskMeter.setAttribute("aria-valuenow", String(diskPercent));
     diskMeter.setAttribute("aria-valuetext", `${diskPercent}% used`);
     card.classList.remove("is-unavailable");
+    void checkLatestReleaseForSidebar(status.version);
   } catch (error) {
     console.error("Could not load server status.", error);
     document.querySelector("#server-status-label").textContent = "Status unavailable";
@@ -238,6 +240,7 @@ async function loadServerStatus() {
     document.querySelector("#server-disk-used").textContent = "Storage unavailable";
     document.querySelector("#server-disk-free").textContent = "";
     document.querySelector("#server-database-size").textContent = "--";
+    document.querySelector("#sidebar-app-version").textContent = "APP version unavailable";
     document.querySelector("#server-disk-fill").style.width = "0";
     const diskMeter = document.querySelector("#server-disk-meter");
     diskMeter.setAttribute("aria-valuenow", "0");
@@ -3170,6 +3173,15 @@ function renderSettings() {
       <span class="theme-choice-selected">${activeTheme === theme.id ? "Selected" : ""}</span>
     </button>`).join("");
   app.innerHTML = `${pageHeading("MAKE IT YOURS", "Settings.", "Personalize how Fieldnotes looks and what appears on your Overview.")}
+    <section class="section-card app-version-card">
+      <div class="section-heading"><div><h2>Fieldnotes version</h2><p>Check the installed build against the latest GitHub release.</p></div></div>
+      <div class="app-version-details">
+        <div><span>Installed</span><strong id="installed-app-version">Checking…</strong></div>
+        <div><span>Latest release</span><strong id="latest-app-version">Checking…</strong></div>
+        <span class="app-version-status" id="app-version-status" role="status" aria-live="polite">Checking for updates…</span>
+        <a id="latest-release-link" class="text-button" href="https://github.com/VolumeZero/personal-study-page/releases" target="_blank" rel="noreferrer">View releases →</a>
+      </div>
+    </section>
     <section class="section-card mobile-nav-settings-card">
       <div class="section-heading"><div><h2>Mobile navigation</h2><p>Choose which side the navigation drawer opens from on smaller screens.</p></div></div>
       <div class="mobile-nav-side-options" role="group" aria-label="Mobile navigation side">
@@ -3216,6 +3228,102 @@ function renderSettings() {
     </section>`;
   renderDashboardWidgetControls();
   void loadCollaboraSettings();
+  void loadAppVersion();
+}
+
+function setSidebarUpdateIndicator(available) {
+  const label = document.querySelector("#sidebar-update-label");
+  if (label) label.hidden = !available;
+}
+
+function normalizeVersion(value) {
+  return value.replace(/^v/i, "").split(/[.-]/).map((part) => Number.parseInt(part, 10) || 0);
+}
+
+function compareVersions(installed, latest) {
+  const installedParts = normalizeVersion(installed);
+  const latestParts = normalizeVersion(latest);
+  const length = Math.max(installedParts.length, latestParts.length);
+  for (let index = 0; index < length; index += 1) {
+    const difference = (installedParts[index] ?? 0) - (latestParts[index] ?? 0);
+    if (difference !== 0) return difference;
+  }
+  return 0;
+}
+
+async function checkLatestReleaseForSidebar(installedVersion) {
+  try {
+    const response = await fetch("https://api.github.com/repos/VolumeZero/personal-study-page/releases/latest", {
+      headers: { "Accept": "application/vnd.github+json" }
+    });
+    if (!response.ok) {
+      setSidebarUpdateIndicator(false);
+      return;
+    }
+    const release = await response.json();
+    if (typeof release.tag_name !== "string" || !release.tag_name.trim()) {
+      setSidebarUpdateIndicator(false);
+      return;
+    }
+    setSidebarUpdateIndicator(compareVersions(installedVersion, release.tag_name) < 0);
+  } catch (error) {
+    console.error("Could not check for a Fieldnotes update.", error);
+    setSidebarUpdateIndicator(false);
+  }
+}
+
+async function loadAppVersion() {
+  const installed = app.querySelector("#installed-app-version");
+  const latest = app.querySelector("#latest-app-version");
+  const status = app.querySelector("#app-version-status");
+  const releaseLink = app.querySelector("#latest-release-link");
+  if (!installed || !latest || !status || !releaseLink) return;
+
+  let installedVersion = "Unknown";
+  try {
+    const response = await fetch("/api/server-status");
+    const data = await response.json();
+    if (response.ok && typeof data.version === "string" && data.version.trim()) {
+      installedVersion = data.version.trim();
+    }
+  } catch (error) {
+    console.error("Could not determine the installed version.", error);
+  }
+  installed.textContent = `v${installedVersion.replace(/^v/i, "")}`;
+
+  try {
+    const response = await fetch("https://api.github.com/repos/VolumeZero/personal-study-page/releases/latest", {
+      headers: { "Accept": "application/vnd.github+json" }
+    });
+    if (response.status === 404) {
+      latest.textContent = "Not published";
+      status.textContent = "No GitHub release has been published yet.";
+      setSidebarUpdateIndicator(false);
+      return;
+    }
+    if (!response.ok) throw new Error(`GitHub release request failed with status ${response.status}.`);
+    const release = await response.json();
+    if (typeof release.tag_name !== "string" || !release.tag_name.trim()) {
+      throw new Error("The latest GitHub release has no version tag.");
+    }
+
+    const latestVersion = release.tag_name.trim();
+    const latestLabel = latestVersion.replace(/^v/i, "");
+    latest.textContent = `v${latestLabel}`;
+    if (typeof release.html_url === "string") releaseLink.href = release.html_url;
+
+    const comparison = compareVersions(installedVersion, latestVersion);
+
+    status.textContent = comparison < 0
+      ? "An update is available."
+      : "Fieldnotes is up to date.";
+    setSidebarUpdateIndicator(comparison < 0);
+  } catch (error) {
+    console.error("Could not check the latest GitHub release.", error);
+    latest.textContent = "Unavailable";
+    status.textContent = "Could not check for updates.";
+    setSidebarUpdateIndicator(false);
+  }
 }
 
 async function loadCollaboraSettings() {

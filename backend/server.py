@@ -41,6 +41,7 @@ DOCUMENTS_ROOT = Path(os.environ.get("DOCUMENTS_PATH", "/documents")).resolve()
 COLLABORA_URL = os.environ.get("COLLABORA_URL", "").strip().rstrip("/")
 WOPI_BASE_URL = os.environ.get("WOPI_BASE_URL", "").strip().rstrip("/")
 WOPI_SECRET = os.environ.get("WOPI_SECRET", "")
+APP_VERSION = os.environ.get("APP_VERSION", "1.0.0").strip() or "1.0.0"
 LEGACY_DEFAULT_CLASS_ID = "ict-networking"
 VAPID_PRIVATE_KEY_PATH = Path(
     os.environ.get("VAPID_PRIVATE_KEY_PATH", str(DATABASE_PATH.parent / "vapid_private.pem"))
@@ -3168,6 +3169,7 @@ class FieldnotesHandler(SimpleHTTPRequestHandler):
                     200,
                     {
                         "uptimeSeconds": max(0, int(time.monotonic() - SERVER_STARTED_AT)),
+                        "version": APP_VERSION,
                         "diskTotalBytes": disk.total,
                         "diskUsedBytes": disk.used,
                         "diskFreeBytes": disk.free,

@@ -1,5 +1,6 @@
 {
   "private": true,
+  "version": "1.0.0",
   "scripts": {
     "build:notes-editor": "esbuild frontend/notes-editor-entry.js --bundle --minify --outfile=frontend/notes-editor.bundle.js"
   },
