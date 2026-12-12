@@ -41,7 +41,7 @@ const MAX_NOTE_IMPORT_FILE_SIZE = 2 * 1024 * 1024;
 const MAX_NOTE_IMPORT_REQUEST_SIZE = 2 * 1024 * 1024;
 const app = document.querySelector("#app");
 const toast = document.querySelector("#toast");
-const titles = { dashboard: "Overview", classes: "My classes", assignments: "Assignments", calendar: "Calendar", quizzes: "Quiz lab", notes: "Notes", documents: "Documents", converter: "File converter", "subnet-calculator": "IPv4", "ipv6-calculator": "IPv6 calculator", settings: "Settings", "quiz-run": "Quiz lab", "quiz-results": "Quiz results" };
+const titles = { dashboard: "Overview", classes: "My classes", assignments: "Assignments", calendar: "Calendar", quizzes: "Quiz lab", notes: "Notes", documents: "Documents", converter: "File converter", "subnet-calculator": "IPv4", "ipv6-calculator": "IPv6 calculator", settings: "Settings", account: "Account", "quiz-run": "Quiz lab", "quiz-results": "Quiz results" };
 const MAX_DOCX_FILE_SIZE = 25 * 1024 * 1024;
 const MAX_IMAGE_PDF_FILE_COUNT = 20;
 const MAX_IMAGE_PDF_FILE_SIZE = 20 * 1024 * 1024;
@@ -588,6 +588,7 @@ function render() {
   else if (page === "subnet-calculator") renderSubnetCalculator();
   else if (page === "ipv6-calculator") renderIpv6Calculator();
   else if (page === "settings") renderSettings();
+  else if (page === "account") renderAccount();
   else if (page === "quiz-run") renderQuizQuestion();
   else if (page === "quiz-results") renderQuizResults();
 }
@@ -3161,6 +3162,40 @@ window.addEventListener("resize", () => {
   else syncMobileNavAccessibility();
 });
 
+function renderAccount() {
+  app.innerHTML = `${pageHeading("YOUR ACCOUNT", "Account.", "Manage your Fieldnotes sign-in.")}
+    <section class="section-card account-settings-card">
+      <div class="section-heading"><div><h2>Username</h2><p>Change the owner account username.</p></div></div>
+      <form id="account-username-form" class="account-username-form">
+        <label>Username
+          <input name="username" type="text" minlength="3" maxlength="32" pattern="[A-Za-z0-9_-]{3,32}" autocomplete="username" required>
+        </label>
+        <label>Current password
+          <input name="currentPassword" type="password" minlength="1" maxlength="128" autocomplete="current-password" required>
+        </label>
+        <button class="button button-primary" type="submit">Save username</button>
+        <p class="auth-status" data-account-status role="status" aria-live="polite"></p>
+      </form>
+    </section>
+    <section class="section-card account-settings-card">
+      <div class="section-heading"><div><h2>Password</h2><p>Choose a new owner account password.</p></div></div>
+      <form id="account-password-form" class="account-password-form">
+        <label>Current password
+          <input name="currentPassword" type="password" minlength="1" maxlength="128" autocomplete="current-password" required>
+        </label>
+        <label>New password
+          <input name="newPassword" type="password" minlength="8" maxlength="128" autocomplete="new-password" required>
+        </label>
+        <label>Confirm new password
+          <input name="confirmPassword" type="password" minlength="8" maxlength="128" autocomplete="new-password" required>
+        </label>
+        <button class="button button-primary" type="submit">Save password</button>
+        <p class="auth-status" data-account-password-status role="status" aria-live="polite"></p>
+      </form>
+    </section>`;
+  void loadAccountSettings();
+}
+
 function renderSettings() {
   const themeOptions = THEME_PALETTES.map((theme) => `
     <button class="theme-choice" type="button" data-theme-option="${theme.id}" aria-pressed="${activeTheme === theme.id}">
@@ -3334,6 +3369,82 @@ async function loadAppVersion() {
     latest.textContent = "Unavailable";
     status.textContent = "Could not check for updates.";
     setSidebarUpdateIndicator(false);
+  }
+}
+
+async function loadAccountSettings() {
+  const form = app.querySelector("#account-username-form");
+  if (!form) return;
+  try {
+    const response = await fetch("/api/auth/account");
+    const account = await response.json();
+    if (!response.ok) throw new Error(account.error || "Could not load account.");
+    form.elements.username.value = account.username;
+  } catch (error) {
+    form.querySelector("[data-account-status]").textContent = error.message;
+  }
+}
+
+async function saveAccountPassword(form) {
+  const status = form.querySelector("[data-account-password-status]");
+  const submitButton = form.querySelector('[type="submit"]');
+  submitButton.disabled = true;
+  status.textContent = "Saving…";
+  try {
+    const newPassword = form.elements.newPassword.value;
+    const confirmPassword = form.elements.confirmPassword.value;
+    if (newPassword !== confirmPassword) throw new Error("New passwords do not match.");
+    const validPassword = newPassword.length >= 8
+      && newPassword.length <= 128
+      && /[A-Za-z]/.test(newPassword)
+      && /\d/.test(newPassword)
+      && /[^A-Za-z0-9\s]/.test(newPassword);
+    if (!validPassword) {
+      throw new Error("Password must include at least 8 characters, a letter, a number, and a special character.");
+    }
+    const response = await fetch("/api/auth/account/password", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        currentPassword: form.elements.currentPassword.value,
+        newPassword,
+        confirmPassword,
+      }),
+    });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || "Could not update password.");
+    form.reset();
+    status.textContent = "Password changed.";
+  } catch (error) {
+    status.textContent = error.message;
+  } finally {
+    submitButton.disabled = false;
+  }
+}
+
+async function saveAccountUsername(form) {
+  const status = form.querySelector("[data-account-status]");
+  const submitButton = form.querySelector('[type="submit"]');
+  submitButton.disabled = true;
+  status.textContent = "Saving…";
+  try {
+    const response = await fetch("/api/auth/account/username", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        username: form.elements.username.value.trim(),
+        currentPassword: form.elements.currentPassword.value,
+      }),
+    });
+    const account = await response.json();
+    if (!response.ok) throw new Error(account.error || "Could not update username.");
+    form.elements.currentPassword.value = "";
+    setAccountAvatar(account.username);
+    status.textContent = `Username changed to ${account.username}.`;
+  } catch (error) {
+    status.textContent = error.message;
+  } finally {
+    submitButton.disabled = false;
   }
 }
 
@@ -5530,6 +5641,16 @@ document.addEventListener("click", async (event) => {
 });
 
 document.addEventListener("submit", async (event) => {
+  if (event.target.matches("#account-password-form")) {
+    event.preventDefault();
+    await saveAccountPassword(event.target);
+    return;
+  }
+  if (event.target.matches("#account-username-form")) {
+    event.preventDefault();
+    await saveAccountUsername(event.target);
+    return;
+  }
   if (event.target.matches("[data-move-document-form]")) {
     event.preventDefault();
     await moveDocumentFile(event.target);
@@ -5939,10 +6060,122 @@ document.addEventListener("drop", (event) => {
   void uploadDocuments(event.dataTransfer.files);
 });
 
-async function initialize() {
+function setAccountAvatar(username) {
+  const profileMenu = document.querySelector("#profile-menu");
+  const profileButton = document.querySelector("#profile-button");
+  const profileName = document.querySelector("#profile-menu-name");
+  if (!profileMenu || !profileButton) return;
+  const safeUsername = String(username || "").trim();
+  const initials = safeUsername
+    .split(/[_\-\s]+/)
+    .filter(Boolean)
+    .map((part) => part[0])
+    .join("")
+    .slice(0, 2)
+    .toUpperCase() || "FN";
+  profileMenu.hidden = false;
+  profileButton.textContent = initials;
+  profileButton.setAttribute("aria-label", `${safeUsername} account menu`);
+  profileButton.title = `${safeUsername} account menu`;
+  if (profileName) profileName.textContent = safeUsername;
+}
+
+function renderAuthScreen(session) {
+  const appShell = document.querySelector("#app-shell");
+  if (appShell) appShell.hidden = true;
+  const setup = !session.configured;
+  document.querySelector("#auth-screen")?.remove();
+  const screen = document.createElement("div");
+  screen.id = "auth-screen";
+  screen.className = "auth-screen";
+  screen.innerHTML = `
+    <main class="auth-card" aria-labelledby="auth-title">
+      <h1 id="auth-title">${setup ? "Set up Fieldnotes" : "Sign in to Fieldnotes"}</h1>
+      <p>${setup ? "Create the owner account for this workspace." : "Sign in to your Fieldnotes workspace."}</p>
+      <form id="auth-form">
+        <label>Username
+          <input name="username" type="text" autocomplete="${setup ? "username" : "username"}" minlength="3" maxlength="32" pattern="[A-Za-z0-9_-]{3,32}" required>
+        </label>
+        <label>Password
+          <input name="password" type="password" autocomplete="${setup ? "new-password" : "current-password"}" minlength="${setup ? "8" : "1"}" maxlength="128" required>
+        </label>
+        ${setup ? `
+          <p class="auth-help">Use 3–32 letters, numbers, underscores, or hyphens. Passwords need at least 8 characters with a letter, number, and special character.</p>
+          <label>Confirm password
+            <input name="confirmPassword" type="password" autocomplete="new-password" minlength="8" maxlength="128" required>
+          </label>` : ""}
+        <button class="button button-primary" type="submit">${setup ? "Create password" : "Sign in"}</button>
+        <p class="auth-status auth-error" role="alert"></p>
+      </form>
+    </main>`;
+  document.body.append(screen);
+  screen.querySelector("input").focus();
+}
+
+async function submitAuthentication(event) {
+  const form = event.target;
+  if (!form.matches("#auth-form")) return;
+  event.preventDefault();
+  const status = form.querySelector(".auth-error");
+  const submitButton = form.querySelector('[type="submit"]');
+  submitButton.disabled = true;
+  status.textContent = "Please wait…";
+  try {
+    const setup = Boolean(form.elements.confirmPassword);
+    const username = form.elements.username.value.trim();
+    if (!/^[A-Za-z0-9_-]{3,32}$/.test(username)) {
+      throw new Error("Username must be 3–32 characters using only letters, numbers, underscores, or hyphens.");
+    }
+    if (setup) {
+      const password = form.elements.password.value;
+      const validPassword = password.length >= 8
+        && password.length <= 128
+        && /[A-Za-z]/.test(password)
+        && /\d/.test(password)
+        && /[^A-Za-z0-9\s]/.test(password);
+      if (!validPassword) {
+        throw new Error("Password must include at least 8 characters, a letter, a number, and a special character.");
+      }
+      if (password !== form.elements.confirmPassword.value) {
+        throw new Error("Passwords do not match.");
+      }
+    }
+    const response = await fetch(setup ? "/api/auth/setup" : "/api/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        username,
+        password: form.elements.password.value,
+        ...(setup ? { confirmPassword: form.elements.confirmPassword.value } : {})
+      })
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || "Authentication failed.");
+    document.querySelector("#auth-screen")?.remove();
+    const appShell = document.querySelector("#app-shell");
+    if (appShell) appShell.hidden = false;
+    setAccountAvatar(data.username || username);
+    await initializeWorkspace();
+  } catch (error) {
+    status.textContent = error.message;
+  } finally {
+    submitButton.disabled = false;
+  }
+}
+
+async function logout() {
+  try {
+    await fetch("/api/auth/logout", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+  } finally {
+    window.location.reload();
+  }
+}
+
+async function initializeWorkspace() {
   try {
     await loadWorkspace();
     await loadQuizLibrary();
+    loadServerStatus();
   } catch (error) {
     console.error("Could not initialize the study workspace.", error);
     const connectionUnavailable = !navigator.onLine
@@ -5953,6 +6186,22 @@ async function initialize() {
       : escapeHtml(error.message);
     app.innerHTML = `<section class="section-card"><div class="section-heading"><div><h2>${heading}</h2><p>${message}</p></div></div><div class="assignment-list"><button class="button button-primary" data-retry>Try again</button></div></section>`;
     showToast(connectionUnavailable ? "Reconnect to load your workspace." : "Check that the Docker Compose app is running, then try again.");
+  }
+}
+
+async function initialize() {
+  try {
+    const response = await fetch("/api/auth/session");
+    const session = await response.json();
+    if (!response.ok) throw new Error(session.error || "Could not check authentication.");
+    if (!session.authenticated) {
+      renderAuthScreen(session);
+      return;
+    }
+    setAccountAvatar(session.username);
+    await initializeWorkspace();
+  } catch (error) {
+    app.innerHTML = `<section class="section-card"><div class="section-heading"><div><h2>Can’t reach your study workspace</h2><p>${escapeHtml(error.message)}</p></div></div></section>`;
   }
 }
 
@@ -5974,7 +6223,44 @@ if ("serviceWorker" in navigator) {
   });
 }
 
+document.addEventListener("submit", (event) => {
+  if (event.target.matches("#auth-form")) void submitAuthentication(event);
+});
+
+const profileButton = document.querySelector("#profile-button");
+const profileDropdown = document.querySelector("#profile-menu-dropdown");
+
+function closeProfileMenu() {
+  if (!profileDropdown || !profileButton) return;
+  profileDropdown.hidden = true;
+  profileButton.setAttribute("aria-expanded", "false");
+}
+
+profileButton?.addEventListener("click", (event) => {
+  event.stopPropagation();
+  if (!profileDropdown) return;
+  const opening = profileDropdown.hidden;
+  profileDropdown.hidden = !opening;
+  profileButton.setAttribute("aria-expanded", String(opening));
+});
+
+profileDropdown?.querySelector('[data-view="account"]')?.addEventListener("click", closeProfileMenu);
+
+document.querySelector("#logout-button")?.addEventListener("click", () => {
+  closeProfileMenu();
+  void logout();
+});
+
+document.addEventListener("click", (event) => {
+  if (!document.querySelector("#profile-menu")?.contains(event.target)) closeProfileMenu();
+});
+
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") closeProfileMenu();
+});
+
 syncMobileNavAccessibility();
 initialize();
-loadServerStatus();
-window.setInterval(loadServerStatus, 60_000);
+window.setInterval(() => {
+  if (!document.querySelector("#app-shell")?.hidden) loadServerStatus();
+}, 60_000);

@@ -1,9 +1,9 @@
-const CACHE_NAME = "fieldnotes-shell-v93";
+const CACHE_NAME = "fieldnotes-shell-v102";
 const APP_SHELL_FILES = [
   "/",
   "/index.html",
-  "/styles.css?v=86",
-  "/app.js?v=102",
+  "/styles.css?v=95",
+  "/app.js?v=110",
   "/notes-editor.bundle.js?v=7",
   "/favicon.svg?v=1",
   "/manifest.webmanifest",
@@ -64,7 +64,21 @@ self.addEventListener("fetch", (event) => {
 
   if (APP_SHELL_PATHS.has(url.pathname)) {
     event.respondWith(
-      caches.match(request).then((cachedAsset) => cachedAsset || fetch(request))
+      fetch(request)
+        .then(async (response) => {
+          if (response.ok) {
+            const cache = await caches.open(CACHE_NAME);
+            await cache.put(request, response.clone());
+          }
+          return response;
+        })
+        .catch(async () => {
+          const cachedAsset = await caches.match(request);
+          return cachedAsset || new Response("Fieldnotes is offline.", {
+            status: 503,
+            headers: { "Content-Type": "text/plain; charset=utf-8" }
+          });
+        })
     );
   }
 });

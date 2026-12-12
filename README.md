@@ -95,10 +95,27 @@ To configure it:
    Collabora discovery endpoint; opening a document is the final check that
    Collabora can reach the WOPI base URL.
 
-The WOPI secret is stored in Fieldnotes' SQLite database. Fieldnotes has no
-sign-in, so keep both services on a trusted private network and do not expose
-either app publicly unless you have added appropriate authentication and
-security controls.
+The WOPI secret is stored in Fieldnotes' SQLite database. Keep both services on
+a trusted private network and do not expose them publicly unless you have added
+appropriate authentication and security controls.
+
+## Authentication
+
+Fieldnotes uses one owner account. On the first visit, choose a username and
+create a password. Usernames must be 3–32 characters and can contain only
+letters, numbers, underscores, and hyphens. Passwords must be at least 8
+characters and include a letter, a number, and a special character.
+
+Passwords are stored as salted PBKDF2 password hashes. Login sessions remain
+signed in for 30 days.
+
+You can change the username or password under **Account**, opened from the
+profile menu in the top-right corner. Username and password changes require
+confirmation with the current password.
+
+Use the owner avatar in the top-right corner to sign out. If the password is
+forgotten, it must be reset by an administrator with access to the server and
+database; password reset is not exposed in the app.
 
 ## Install as a PWA
 
