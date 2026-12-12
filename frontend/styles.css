@@ -489,6 +489,8 @@ h1 { margin-bottom: 8px; font-size: clamp(29px, 3.2vw, 39px); line-height: 1.2; 
 .course-card h3 { margin: 0 0 7px; font-size: 16px; }
 .course-card p { margin: 0; color: var(--muted); font-size: 11px; }
 .course-card-bottom { display: flex; justify-content: space-between; align-items: center; margin-top: 24px; padding-top: 12px; border-top: 1px solid #293548; color: var(--muted); font-size: 10px; }
+.course-archive-button svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linejoin: round; }
+.course-restore-button svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .icon-button { display: inline-grid; place-items: center; width: 30px; height: 30px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--muted); cursor: pointer; font-size: 18px; }
 .icon-button:hover { border-color: #3a475a; color: var(--ink); background: #1e2b3d; }
 .assignment-page-list { display: grid; gap: 12px; }

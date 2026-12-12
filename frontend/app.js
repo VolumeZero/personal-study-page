@@ -2446,8 +2446,8 @@ function renderClasses() {
     const assignments = workspace.assignments.filter((assignment) => assignment.classId === item.id).length;
     const quizzes = workspace.quizzes.filter((quiz) => workspace.quizClasses[quiz.id] === item.id).length;
     const primaryAction = archived
-      ? `<button class="button button-quiet button-small" type="button" data-unarchive-class="${escapeHtml(item.id)}">Restore class</button>`
-      : `<button class="button button-quiet button-small" type="button" data-archive-class="${escapeHtml(item.id)}">Archive</button>`;
+      ? `<button class="icon-button course-restore-button" type="button" data-unarchive-class="${escapeHtml(item.id)}" aria-label="Restore ${escapeHtml(item.name)}" title="Restore class"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7.5h16V20H4zM3 4h18v3.5H3z"/><path d="M12 17V11m-3 3 3-3 3 3"/></svg></button>`
+      : `<button class="icon-button course-archive-button" type="button" data-archive-class="${escapeHtml(item.id)}" aria-label="Archive ${escapeHtml(item.name)}" title="Archive class"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7.5h16V20H4zM3 4h18v3.5H3zM9 11h6v3H9z"/></svg></button>`;
     const status = archived ? `<span class="course-archive-status">ARCHIVED</span>` : "";
     const summary = archived
       ? `${assignments} assignments · ${quizzes} quizzes retained`
