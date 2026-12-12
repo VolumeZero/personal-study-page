@@ -3346,6 +3346,10 @@ class FieldnotesHandler(SimpleHTTPRequestHandler):
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
+            if parse_qs(urlsplit(self.path).query).get("download") == ["1"]:
+                version = APP_VERSION if APP_VERSION.lower().startswith("v") else f"v{APP_VERSION}"
+                filename = f"AI-{version}.md"
+                self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
             self.end_headers()
             self.wfile.write(body)
             return
