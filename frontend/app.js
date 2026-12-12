@@ -3233,7 +3233,9 @@ function renderSettings() {
 
 function setSidebarUpdateIndicator(available) {
   const label = document.querySelector("#sidebar-update-label");
-  if (label) label.hidden = !available;
+  if (!label) return;
+  label.hidden = !available;
+  if (!available) label.textContent = "";
 }
 
 function normalizeVersion(value) {
@@ -3265,7 +3267,12 @@ async function checkLatestReleaseForSidebar(installedVersion) {
       setSidebarUpdateIndicator(false);
       return;
     }
-    setSidebarUpdateIndicator(compareVersions(installedVersion, release.tag_name) < 0);
+    const updateAvailable = compareVersions(installedVersion, release.tag_name) < 0;
+    setSidebarUpdateIndicator(updateAvailable);
+    if (updateAvailable) {
+      const label = document.querySelector("#sidebar-update-label");
+      if (label) label.textContent = release.tag_name.replace(/^v/i, "");
+    }
   } catch (error) {
     console.error("Could not check for a Fieldnotes update.", error);
     setSidebarUpdateIndicator(false);
@@ -3318,6 +3325,10 @@ async function loadAppVersion() {
       ? "An update is available."
       : "Fieldnotes is up to date.";
     setSidebarUpdateIndicator(comparison < 0);
+    if (comparison < 0) {
+      const label = document.querySelector("#sidebar-update-label");
+      if (label) label.textContent = latestLabel;
+    }
   } catch (error) {
     console.error("Could not check the latest GitHub release.", error);
     latest.textContent = "Unavailable";
