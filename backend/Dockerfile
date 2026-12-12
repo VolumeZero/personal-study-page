@@ -12,7 +12,7 @@ ARG APP_VERSION=1.0.0
 ENV APP_VERSION=${APP_VERSION}
 
 RUN apk add --no-cache libreoffice-writer ttf-liberation
-RUN pip install --no-cache-dir 'Pillow==13.0.0' 'python-pptx==1.0.2' 'XlsxWriter==3.3.5'
+RUN pip install --no-cache-dir 'Pillow==13.0.0' 'python-pptx==1.0.2' 'XlsxWriter==3.3.5' 'cryptography>=44,<47'
 
 WORKDIR /app
 ENV PYTHONDONTWRITEBYTECODE=1

@@ -6090,6 +6090,10 @@ function renderAuthScreen(session) {
   screen.className = "auth-screen";
   screen.innerHTML = `
     <main class="auth-card" aria-labelledby="auth-title">
+      <div class="auth-brand" aria-label="Fieldnotes">
+        <span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span></span>
+        <span class="auth-brand-name">fieldnotes<span class="brand-dot">.</span></span>
+      </div>
       <h1 id="auth-title">${setup ? "Set up Fieldnotes" : "Sign in to Fieldnotes"}</h1>
       <p>${setup ? "Create the owner account for this workspace." : "Sign in to your Fieldnotes workspace."}</p>
       <form id="auth-form">

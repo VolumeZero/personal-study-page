@@ -73,31 +73,21 @@ with others and imported into another Fieldnotes workspace.
 
 ## Optional Collabora editing
 
-Collabora Online enables editing supported office documents directly in
-Fieldnotes. It is optional; file browsing and downloads work without it.
+Collabora Online is optional and allows supported office documents to be edited
+directly in Fieldnotes. Fieldnotes must use HTTPS, typically through a reverse
+proxy, and the Collabora server URL and WOPI base URL must also use HTTPS.
 
-For browser-based editing, Fieldnotes must be opened over HTTPS. The Collabora
-server URL and WOPI base URL must also use HTTPS. A reverse proxy, such as
-Nginx Proxy Manager, Caddy, or Traefik, is typically used to provide HTTPS
-for both services.
+Under **Settings → Collabora Online**:
 
-To configure it:
+1. Enter the browser-reachable Collabora URL, such as
+   `https://office.example.com`.
+2. Enter the WOPI base URL reachable by Collabora, such as
+   `https://fieldnotes.example.com`.
+3. Enter the same WOPI secret in Fieldnotes and Collabora.
+4. Save the settings and select **Test connection**.
 
-1. Set up a Collabora Online server that is reachable in a browser.
-2. In Fieldnotes, open **Settings → Collabora Online**.
-3. Enter the **Collabora server URL**, for example
-   `https://office.example.com`. This is the address your browser uses.
-4. Enter the **WOPI base URL**, for example
-   `https://fieldnotes.example.com`. This must be an address the Collabora
-   server can reach back to.
-5. Enter a random **WOPI secret** of at least 32 characters.
-6. Save the settings, then use **Test connection**. The test checks the
-   Collabora discovery endpoint; opening a document is the final check that
-   Collabora can reach the WOPI base URL.
-
-The WOPI secret is stored in Fieldnotes' SQLite database. Keep both services on
-a trusted private network and do not expose them publicly unless you have added
-appropriate authentication and security controls.
+Back up the data volume and keep Fieldnotes and Collabora private. Do not expose
+them publicly without HTTPS and authentication.
 
 ## Authentication
 
@@ -106,16 +96,14 @@ create a password. Usernames must be 3–32 characters and can contain only
 letters, numbers, underscores, and hyphens. Passwords must be at least 8
 characters and include a letter, a number, and a special character.
 
-Passwords are stored as salted PBKDF2 password hashes. Login sessions remain
-signed in for 30 days.
-
 You can change the username or password under **Account**, opened from the
 profile menu in the top-right corner. Username and password changes require
 confirmation with the current password.
 
-Use the owner avatar in the top-right corner to sign out. If the password is
-forgotten, it must be reset by an administrator with access to the server and
-database; password reset is not exposed in the app.
+Changing the password keeps the current session active and signs out other
+sessions. Use the profile menu in the top-right corner to sign out. If the
+password is forgotten, it must be reset by an administrator with access to the
+server and database; password reset is not exposed in the app.
 
 ## Install as a PWA
 

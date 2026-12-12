@@ -32,6 +32,7 @@ from xml.etree import ElementTree
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import xlsxwriter
+from cryptography.fernet import Fernet, InvalidToken
 from pptx import Presentation
 
 WEB_ROOT = Path(__file__).resolve().parent.parent / "frontend"
@@ -48,6 +49,12 @@ VAPID_PRIVATE_KEY_PATH = Path(
     os.environ.get("VAPID_PRIVATE_KEY_PATH", str(DATABASE_PATH.parent / "vapid_private.pem"))
 )
 VAPID_SUBJECT = os.environ.get("VAPID_SUBJECT", "mailto:fieldnotes@example.com")
+WOPI_SECRET_KEY_PATH = Path(
+    os.environ.get(
+        "WOPI_SECRET_KEY_PATH",
+        str(DATABASE_PATH.parent / ".wopi-secret.key"),
+    )
+)
 SERVER_STARTED_AT = time.monotonic()
 MAX_REQUEST_SIZE = 5 * 1024 * 1024
 MAX_NOTE_REQUEST_SIZE = 2 * 1024 * 1024
@@ -361,7 +368,7 @@ def save_collabora_settings(data):
                 [
                     ("collabora_url", collabora_url),
                     ("wopi_base_url", wopi_base_url),
-                    ("wopi_secret", secret),
+                    ("wopi_secret", encrypt_wopi_secret(secret)),
                 ],
             )
 
@@ -550,7 +557,7 @@ def document_path_from_id(file_id):
     return relative_path
 
 
-def create_wopi_token(file_id, read_only=False):
+def create_wopi_token(file_id, read_only=False, username=""):
     expires = int(time.time()) + MAX_WOPI_TOKEN_AGE
     payload = base64.urlsafe_b64encode(
         json.dumps(
@@ -559,6 +566,7 @@ def create_wopi_token(file_id, read_only=False):
                 "expires": expires,
                 "nonce": secrets.token_urlsafe(16),
                 "readOnly": read_only,
+                "username": username,
             },
             separators=(",", ":"),
         ).encode("utf-8")
@@ -585,6 +593,7 @@ def decode_valid_wopi_token(file_id, token):
             and isinstance(token_data.get("expires"), int)
             and int(time.time()) <= token_data["expires"]
             and type(token_data.get("readOnly", False)) is bool
+            and isinstance(token_data.get("username", ""), str)
         )
         return token_data if is_valid else None
     except (ValueError, UnicodeDecodeError, binascii.Error, json.JSONDecodeError):
@@ -1308,6 +1317,35 @@ def auth_account():
         ).fetchone()
 
 
+def wopi_secret_cipher():
+    WOPI_SECRET_KEY_PATH.parent.mkdir(parents=True, exist_ok=True)
+    if WOPI_SECRET_KEY_PATH.exists():
+        key = WOPI_SECRET_KEY_PATH.read_bytes().strip()
+    else:
+        key = Fernet.generate_key()
+        WOPI_SECRET_KEY_PATH.write_bytes(key)
+        try:
+            WOPI_SECRET_KEY_PATH.chmod(0o600)
+        except OSError:
+            logging.warning("Could not set restricted permissions on the WOPI secret key.")
+    return Fernet(key)
+
+
+def encrypt_wopi_secret(secret):
+    if not secret:
+        return ""
+    return wopi_secret_cipher().encrypt(secret.encode("utf-8")).decode("ascii")
+
+
+def decrypt_wopi_secret(stored_value):
+    if not stored_value:
+        return ""
+    try:
+        return wopi_secret_cipher().decrypt(stored_value.encode("ascii")).decode("utf-8")
+    except (InvalidToken, ValueError, UnicodeDecodeError):
+        return stored_value
+
+
 def create_auth_session():
     token = secrets.token_urlsafe(32)
     token_hash = hashlib.sha256(token.encode("ascii")).hexdigest()
@@ -1652,7 +1690,7 @@ def initialize_database():
                 [
                     ("collabora_url", COLLABORA_URL),
                     ("wopi_base_url", WOPI_BASE_URL),
-                    ("wopi_secret", WOPI_SECRET),
+                    ("wopi_secret", encrypt_wopi_secret(WOPI_SECRET)),
                 ],
             )
         collabora_metadata = {
@@ -1663,7 +1701,14 @@ def initialize_database():
         }
         COLLABORA_URL = collabora_metadata.get("collabora_url", "")
         WOPI_BASE_URL = collabora_metadata.get("wopi_base_url", "")
-        WOPI_SECRET = collabora_metadata.get("wopi_secret", "")
+        stored_wopi_secret = collabora_metadata.get("wopi_secret", "")
+        WOPI_SECRET = decrypt_wopi_secret(stored_wopi_secret)
+        if stored_wopi_secret and WOPI_SECRET == stored_wopi_secret:
+            with connection:
+                connection.execute(
+                    "UPDATE app_metadata SET value = ? WHERE name = 'wopi_secret'",
+                    (encrypt_wopi_secret(stored_wopi_secret),),
+                )
 
 
 def read_workspace():
@@ -3034,14 +3079,14 @@ class FieldnotesHandler(SimpleHTTPRequestHandler):
         if not document.is_file() or document.suffix.lower() not in COLLABORA_DOCUMENT_EXTENSIONS:
             self.send_wopi_response(404)
             return None
-        return document, token_data.get("readOnly", False)
+        return document, token_data.get("readOnly", False), token_data.get("username", "")
 
     def handle_wopi_get(self, route_match):
         file_id, contents = route_match.groups()
         wopi_file = self.wopi_document(file_id)
         if wopi_file is None:
             return
-        document, read_only = wopi_file
+        document, read_only, username = wopi_file
         try:
             if contents:
                 body = document.read_bytes()
@@ -3055,9 +3100,9 @@ class FieldnotesHandler(SimpleHTTPRequestHandler):
             info = {
                 "BaseFileName": document.name,
                 "Size": stat.st_size,
-                "OwnerId": "fieldnotes",
-                "UserId": "fieldnotes-user",
-                "UserFriendlyName": "Fieldnotes user",
+                "OwnerId": username or "fieldnotes",
+                "UserId": username or "fieldnotes-user",
+                "UserFriendlyName": username or "Fieldnotes user",
                 "UserCanWrite": not read_only,
                 "UserCanRename": False,
                 "UserCanNotWriteRelative": True,
@@ -3080,7 +3125,7 @@ class FieldnotesHandler(SimpleHTTPRequestHandler):
         wopi_file = self.wopi_document(file_id)
         if wopi_file is None:
             return
-        document, read_only = wopi_file
+        document, read_only, _username = wopi_file
         operation = self.headers.get("X-WOPI-Override", "").upper()
         if read_only and operation != "GET_LOCK":
             self.send_wopi_response(403)
@@ -3266,9 +3311,12 @@ class FieldnotesHandler(SimpleHTTPRequestHandler):
                     return
                 action_url = collabora_action(extension, launch_mode)
                 file_id = document_id(relative_path)
+                account = auth_account()
+                username = account["username"] if account is not None else ""
                 token, expires = create_wopi_token(
                     file_id,
                     read_only=launch_mode == "view",
+                    username=username,
                 )
                 wopi_src = f"{WOPI_BASE_URL}/wopi/files/{file_id}"
                 self.send_json(
