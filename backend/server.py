@@ -22,6 +22,7 @@ import zipfile
 from contextlib import closing
 from email import policy as email_policy
 from email.parser import BytesParser
+from http.cookies import SimpleCookie
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.error import HTTPError, URLError
@@ -31,6 +32,7 @@ from xml.etree import ElementTree
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import xlsxwriter
+from cryptography.fernet import Fernet, InvalidToken
 from pptx import Presentation
 
 WEB_ROOT = Path(__file__).resolve().parent.parent / "frontend"
@@ -47,6 +49,12 @@ VAPID_PRIVATE_KEY_PATH = Path(
     os.environ.get("VAPID_PRIVATE_KEY_PATH", str(DATABASE_PATH.parent / "vapid_private.pem"))
 )
 VAPID_SUBJECT = os.environ.get("VAPID_SUBJECT", "mailto:fieldnotes@example.com")
+WOPI_SECRET_KEY_PATH = Path(
+    os.environ.get(
+        "WOPI_SECRET_KEY_PATH",
+        str(DATABASE_PATH.parent / ".wopi-secret.key"),
+    )
+)
 SERVER_STARTED_AT = time.monotonic()
 MAX_REQUEST_SIZE = 5 * 1024 * 1024
 MAX_NOTE_REQUEST_SIZE = 2 * 1024 * 1024
@@ -360,7 +368,7 @@ def save_collabora_settings(data):
                 [
                     ("collabora_url", collabora_url),
                     ("wopi_base_url", wopi_base_url),
-                    ("wopi_secret", secret),
+                    ("wopi_secret", encrypt_wopi_secret(secret)),
                 ],
             )
 
@@ -549,7 +557,7 @@ def document_path_from_id(file_id):
     return relative_path
 
 
-def create_wopi_token(file_id, read_only=False):
+def create_wopi_token(file_id, read_only=False, username=""):
     expires = int(time.time()) + MAX_WOPI_TOKEN_AGE
     payload = base64.urlsafe_b64encode(
         json.dumps(
@@ -558,6 +566,7 @@ def create_wopi_token(file_id, read_only=False):
                 "expires": expires,
                 "nonce": secrets.token_urlsafe(16),
                 "readOnly": read_only,
+                "username": username,
             },
             separators=(",", ":"),
         ).encode("utf-8")
@@ -584,6 +593,7 @@ def decode_valid_wopi_token(file_id, token):
             and isinstance(token_data.get("expires"), int)
             and int(time.time()) <= token_data["expires"]
             and type(token_data.get("readOnly", False)) is bool
+            and isinstance(token_data.get("username", ""), str)
         )
         return token_data if is_valid else None
     except (ValueError, UnicodeDecodeError, binascii.Error, json.JSONDecodeError):
@@ -1246,6 +1256,125 @@ def connect_database():
     return connection
 
 
+AUTH_SESSION_DAYS = 30
+AUTH_PASSWORD_ITERATIONS = 600_000
+AUTH_PASSWORD_PATTERN = re.compile(
+    r"^(?=.*[A-Za-z])(?=.*\d)(?=.*[^A-Za-z0-9\s]).{8,128}$"
+)
+AUTH_USERNAME_PATTERN = re.compile(r"^[A-Za-z0-9_-]{3,32}$")
+
+
+def validate_auth_username(username):
+    if not isinstance(username, str):
+        raise ValueError("Username must be a string.")
+    username = username.strip()
+    if not AUTH_USERNAME_PATTERN.fullmatch(username):
+        raise ValueError(
+            "Username must be 3–32 characters and use only letters, numbers, "
+            "underscores, or hyphens."
+        )
+    return username.lower()
+
+
+def hash_password(password, salt=None):
+    salt = salt or secrets.token_bytes(16)
+    digest = hashlib.pbkdf2_hmac(
+        "sha256",
+        password.encode("utf-8"),
+        salt,
+        AUTH_PASSWORD_ITERATIONS,
+    )
+    return (
+        f"pbkdf2_sha256${AUTH_PASSWORD_ITERATIONS}"
+        f"${base64.b64encode(salt).decode('ascii')}"
+        f"${base64.b64encode(digest).decode('ascii')}"
+    )
+
+
+def verify_password(password, stored_hash):
+    try:
+        algorithm, iterations_text, salt_text, digest_text = stored_hash.split("$", 3)
+        if algorithm != "pbkdf2_sha256":
+            return False
+        iterations = int(iterations_text)
+        salt = base64.b64decode(salt_text, validate=True)
+        expected = base64.b64decode(digest_text, validate=True)
+    except (ValueError, binascii.Error):
+        return False
+    actual = hashlib.pbkdf2_hmac(
+        "sha256",
+        password.encode("utf-8"),
+        salt,
+        iterations,
+    )
+    return hmac.compare_digest(actual, expected)
+
+
+def auth_account():
+    with closing(connect_database()) as connection:
+        return connection.execute(
+            "SELECT id, username, password_hash FROM auth_accounts WHERE id = 1"
+        ).fetchone()
+
+
+def wopi_secret_cipher():
+    WOPI_SECRET_KEY_PATH.parent.mkdir(parents=True, exist_ok=True)
+    if WOPI_SECRET_KEY_PATH.exists():
+        key = WOPI_SECRET_KEY_PATH.read_bytes().strip()
+    else:
+        key = Fernet.generate_key()
+        WOPI_SECRET_KEY_PATH.write_bytes(key)
+        try:
+            WOPI_SECRET_KEY_PATH.chmod(0o600)
+        except OSError:
+            logging.warning("Could not set restricted permissions on the WOPI secret key.")
+    return Fernet(key)
+
+
+def encrypt_wopi_secret(secret):
+    if not secret:
+        return ""
+    return wopi_secret_cipher().encrypt(secret.encode("utf-8")).decode("ascii")
+
+
+def decrypt_wopi_secret(stored_value):
+    if not stored_value:
+        return ""
+    try:
+        return wopi_secret_cipher().decrypt(stored_value.encode("ascii")).decode("utf-8")
+    except (InvalidToken, ValueError, UnicodeDecodeError):
+        return stored_value
+
+
+def create_auth_session():
+    token = secrets.token_urlsafe(32)
+    token_hash = hashlib.sha256(token.encode("ascii")).hexdigest()
+    expires_at = (dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=AUTH_SESSION_DAYS)).isoformat()
+    with closing(connect_database()) as connection:
+        with connection:
+            connection.execute(
+                "DELETE FROM auth_sessions WHERE expires_at <= ?",
+                (dt.datetime.now(dt.timezone.utc).isoformat(),),
+            )
+            connection.execute(
+                """
+                INSERT INTO auth_sessions (token_hash, expires_at)
+                VALUES (?, ?)
+                """,
+                (token_hash, expires_at),
+            )
+    return token
+
+
+def destroy_auth_session(token):
+    if not token:
+        return
+    token_hash = hashlib.sha256(token.encode("ascii")).hexdigest()
+    with closing(connect_database()) as connection:
+        with connection:
+            connection.execute("DELETE FROM auth_sessions WHERE token_hash = ?", (token_hash,))
+
+
 def initialize_vapid_keys():
     global VAPID_PUBLIC_KEY
     VAPID_PRIVATE_KEY_PATH.parent.mkdir(parents=True, exist_ok=True)
@@ -1430,6 +1559,16 @@ def initialize_database():
                 name TEXT PRIMARY KEY,
                 value TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS auth_accounts (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                username TEXT NOT NULL,
+                password_hash TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS auth_sessions (
+                token_hash TEXT PRIMARY KEY,
+                expires_at TEXT NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS quiz_best_results (
                 quiz_id TEXT PRIMARY KEY,
                 data TEXT NOT NULL
@@ -1551,7 +1690,7 @@ def initialize_database():
                 [
                     ("collabora_url", COLLABORA_URL),
                     ("wopi_base_url", WOPI_BASE_URL),
-                    ("wopi_secret", WOPI_SECRET),
+                    ("wopi_secret", encrypt_wopi_secret(WOPI_SECRET)),
                 ],
             )
         collabora_metadata = {
@@ -1562,7 +1701,14 @@ def initialize_database():
         }
         COLLABORA_URL = collabora_metadata.get("collabora_url", "")
         WOPI_BASE_URL = collabora_metadata.get("wopi_base_url", "")
-        WOPI_SECRET = collabora_metadata.get("wopi_secret", "")
+        stored_wopi_secret = collabora_metadata.get("wopi_secret", "")
+        WOPI_SECRET = decrypt_wopi_secret(stored_wopi_secret)
+        if stored_wopi_secret and WOPI_SECRET == stored_wopi_secret:
+            with connection:
+                connection.execute(
+                    "UPDATE app_metadata SET value = ? WHERE name = 'wopi_secret'",
+                    (encrypt_wopi_secret(stored_wopi_secret),),
+                )
 
 
 def read_workspace():
@@ -2831,6 +2977,51 @@ class FieldnotesHandler(SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=str(WEB_ROOT), **kwargs)
 
+    def auth_token(self):
+        cookie = SimpleCookie()
+        cookie.load(self.headers.get("Cookie", ""))
+        morsel = cookie.get("fieldnotes_session")
+        return morsel.value if morsel else ""
+
+    def authenticated(self):
+        token = self.auth_token()
+        if not token:
+            return False
+        token_hash = hashlib.sha256(token.encode("ascii", errors="ignore")).hexdigest()
+        now = dt.datetime.now(dt.timezone.utc).isoformat()
+        with closing(connect_database()) as connection:
+            return connection.execute(
+                "SELECT 1 FROM auth_sessions WHERE token_hash = ? AND expires_at > ?",
+                (token_hash, now),
+            ).fetchone() is not None
+
+    def require_authentication(self):
+        if self.authenticated():
+            return True
+        self.send_json(401, {"error": "Authentication required."})
+        return False
+
+    def set_auth_cookie(self, token):
+        secure = self.headers.get("X-Forwarded-Proto", "").split(",", 1)[0].strip().lower() == "https"
+        cookie = SimpleCookie()
+        cookie["fieldnotes_session"] = token
+        cookie["fieldnotes_session"]["httponly"] = True
+        cookie["fieldnotes_session"]["samesite"] = "Lax"
+        cookie["fieldnotes_session"]["path"] = "/"
+        cookie["fieldnotes_session"]["max-age"] = str(AUTH_SESSION_DAYS * 24 * 60 * 60)
+        if secure:
+            cookie["fieldnotes_session"]["secure"] = True
+        return cookie["fieldnotes_session"].OutputString()
+
+    def clear_auth_cookie(self):
+        cookie = SimpleCookie()
+        cookie["fieldnotes_session"] = ""
+        cookie["fieldnotes_session"]["httponly"] = True
+        cookie["fieldnotes_session"]["samesite"] = "Lax"
+        cookie["fieldnotes_session"]["path"] = "/"
+        cookie["fieldnotes_session"]["max-age"] = "0"
+        return cookie["fieldnotes_session"].OutputString()
+
     def log_message(self, format_string, *args):
         if "access_token=" not in self.requestline:
             super().log_message(format_string, *args)
@@ -2847,12 +3038,14 @@ class FieldnotesHandler(SimpleHTTPRequestHandler):
             safe_request_line,
         )
 
-    def send_json(self, status, data):
+    def send_json(self, status, data, headers=None):
         body = json.dumps(data, ensure_ascii=False).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
+        for name, value in (headers or {}).items():
+            self.send_header(name, value)
         self.end_headers()
         self.wfile.write(body)
 
@@ -2886,14 +3079,14 @@ class FieldnotesHandler(SimpleHTTPRequestHandler):
         if not document.is_file() or document.suffix.lower() not in COLLABORA_DOCUMENT_EXTENSIONS:
             self.send_wopi_response(404)
             return None
-        return document, token_data.get("readOnly", False)
+        return document, token_data.get("readOnly", False), token_data.get("username", "")
 
     def handle_wopi_get(self, route_match):
         file_id, contents = route_match.groups()
         wopi_file = self.wopi_document(file_id)
         if wopi_file is None:
             return
-        document, read_only = wopi_file
+        document, read_only, username = wopi_file
         try:
             if contents:
                 body = document.read_bytes()
@@ -2907,9 +3100,9 @@ class FieldnotesHandler(SimpleHTTPRequestHandler):
             info = {
                 "BaseFileName": document.name,
                 "Size": stat.st_size,
-                "OwnerId": "fieldnotes",
-                "UserId": "fieldnotes-user",
-                "UserFriendlyName": "Fieldnotes user",
+                "OwnerId": username or "fieldnotes",
+                "UserId": username or "fieldnotes-user",
+                "UserFriendlyName": username or "Fieldnotes user",
                 "UserCanWrite": not read_only,
                 "UserCanRename": False,
                 "UserCanNotWriteRelative": True,
@@ -2932,7 +3125,7 @@ class FieldnotesHandler(SimpleHTTPRequestHandler):
         wopi_file = self.wopi_document(file_id)
         if wopi_file is None:
             return
-        document, read_only = wopi_file
+        document, read_only, _username = wopi_file
         operation = self.headers.get("X-WOPI-Override", "").upper()
         if read_only and operation != "GET_LOCK":
             self.send_wopi_response(403)
@@ -3118,9 +3311,12 @@ class FieldnotesHandler(SimpleHTTPRequestHandler):
                     return
                 action_url = collabora_action(extension, launch_mode)
                 file_id = document_id(relative_path)
+                account = auth_account()
+                username = account["username"] if account is not None else ""
                 token, expires = create_wopi_token(
                     file_id,
                     read_only=launch_mode == "view",
+                    username=username,
                 )
                 wopi_src = f"{WOPI_BASE_URL}/wopi/files/{file_id}"
                 self.send_json(
@@ -3150,6 +3346,28 @@ class FieldnotesHandler(SimpleHTTPRequestHandler):
         wopi_route = WOPI_ROUTE.fullmatch(path)
         if wopi_route:
             self.handle_wopi_get(wopi_route)
+            return
+        if path == "/api/auth/session":
+            account = auth_account()
+            self.send_json(
+                200,
+                {
+                    "configured": account is not None,
+                    "authenticated": self.authenticated() if account is not None else False,
+                    "username": account["username"] if account is not None and self.authenticated() else "",
+                },
+            )
+            return
+        if path == "/api/auth/account":
+            if not self.require_authentication():
+                return
+            account = auth_account()
+            self.send_json(
+                200,
+                {"username": account["username"] if account is not None else ""},
+            )
+            return
+        if path.startswith("/api/") and not path.startswith("/api/auth/") and not self.require_authentication():
             return
         if path in {
             "/api/documents",
@@ -3365,6 +3583,174 @@ class FieldnotesHandler(SimpleHTTPRequestHandler):
 
     def do_POST(self):
         path = urlsplit(self.path).path
+        if path == "/api/auth/account/username":
+            if not self.require_authentication():
+                return
+            try:
+                data = self.read_json_body(4096)
+                username = validate_auth_username(data.get("username", ""))
+                current_password = data.get("currentPassword", "")
+                if not isinstance(current_password, str):
+                    raise ValueError("Current password must be a string.")
+                account = auth_account()
+                if account is None:
+                    raise ValueError("Authentication has not been configured.")
+                if not verify_password(current_password, account["password_hash"]):
+                    self.send_json(401, {"error": "Current password is incorrect."})
+                    return
+                with closing(connect_database()) as connection:
+                    with connection:
+                        connection.execute(
+                            "UPDATE auth_accounts SET username = ? WHERE id = 1",
+                            (username,),
+                        )
+                self.send_json(200, {"username": username})
+            except ValueError as error:
+                self.send_json(400, {"error": str(error)})
+            except sqlite3.Error:
+                logging.exception("Could not update the account username.")
+                self.send_json(500, {"error": "Could not update the account username."})
+            return
+        if path == "/api/auth/account/password":
+            if not self.require_authentication():
+                return
+            try:
+                data = self.read_json_body(4096)
+                current_password = data.get("currentPassword", "")
+                new_password = data.get("newPassword", "")
+                confirm_password = data.get("confirmPassword", "")
+                if not all(isinstance(value, str) for value in (
+                    current_password,
+                    new_password,
+                    confirm_password,
+                )):
+                    raise ValueError("Password fields must be strings.")
+                if new_password != confirm_password:
+                    raise ValueError("New passwords do not match.")
+                if len(new_password) < 8:
+                    raise ValueError("Password must be at least 8 characters.")
+                if len(new_password) > 128:
+                    raise ValueError("Password must be 128 characters or fewer.")
+                if not AUTH_PASSWORD_PATTERN.fullmatch(new_password):
+                    raise ValueError(
+                        "Password must include at least one letter, one number, "
+                        "and one special character."
+                    )
+                account = auth_account()
+                if account is None:
+                    raise ValueError("Authentication has not been configured.")
+                if not verify_password(current_password, account["password_hash"]):
+                    self.send_json(401, {"error": "Current password is incorrect."})
+                    return
+                with closing(connect_database()) as connection:
+                    with connection:
+                        connection.execute(
+                            "UPDATE auth_accounts SET password_hash = ? WHERE id = 1",
+                            (hash_password(new_password),),
+                        )
+                        current_token = self.auth_token()
+                        if current_token:
+                            current_hash = hashlib.sha256(current_token.encode("ascii")).hexdigest()
+                            connection.execute(
+                                "DELETE FROM auth_sessions WHERE token_hash != ?",
+                                (current_hash,),
+                            )
+                self.send_json(200, {"updated": True})
+            except ValueError as error:
+                self.send_json(400, {"error": str(error)})
+            except sqlite3.Error:
+                logging.exception("Could not update the account password.")
+                self.send_json(500, {"error": "Could not update the account password."})
+            return
+        if path == "/api/auth/setup":
+            try:
+                data = self.read_json_body(4096)
+                username = validate_auth_username(data.get("username", ""))
+                password = data.get("password", "")
+                confirm_password = data.get("confirmPassword", "")
+                if not isinstance(password, str) or not isinstance(confirm_password, str):
+                    raise ValueError("Password must be a string.")
+                if password != confirm_password:
+                    raise ValueError("Passwords do not match.")
+                if len(password) < 8:
+                    raise ValueError("Password must be at least 8 characters.")
+                if len(password) > 128:
+                    raise ValueError("Password must be 128 characters or fewer.")
+                if not AUTH_PASSWORD_PATTERN.fullmatch(password):
+                    raise ValueError(
+                        "Password must include at least one letter, one number, "
+                        "and one special character."
+                    )
+                with closing(connect_database()) as connection:
+                    account = connection.execute(
+                        "SELECT 1 FROM auth_accounts WHERE id = 1"
+                    ).fetchone()
+                    if account is not None:
+                        raise ValueError("Authentication has already been configured.")
+                    with connection:
+                        connection.execute(
+                            """
+                            INSERT INTO auth_accounts (id, username, password_hash, created_at)
+                            VALUES (1, ?, ?, ?)
+                            """,
+                            (
+                                username,
+                                hash_password(password),
+                                dt.datetime.now(dt.timezone.utc).isoformat(),
+                            ),
+                        )
+                token = create_auth_session()
+                self.send_json(
+                    200,
+                    {"configured": True, "authenticated": True, "username": username},
+                    {"Set-Cookie": self.set_auth_cookie(token)},
+                )
+            except ValueError as error:
+                self.send_json(400, {"error": str(error)})
+            except sqlite3.Error:
+                logging.exception("Could not configure authentication.")
+                self.send_json(500, {"error": "Could not configure authentication."})
+            return
+        if path == "/api/auth/login":
+            try:
+                data = self.read_json_body(4096)
+                username = validate_auth_username(data.get("username", ""))
+                password = data.get("password", "")
+                if not isinstance(password, str):
+                    raise ValueError("Password must be a string.")
+                account = auth_account()
+                if account is None:
+                    raise ValueError("Authentication has not been configured.")
+                account_username = account["username"].strip().lower()
+                if account_username != username or not verify_password(password, account["password_hash"]):
+                    self.send_json(401, {"error": "Incorrect username or password."})
+                    return
+                token = create_auth_session()
+                self.send_json(
+                    200,
+                    {
+                        "configured": True,
+                        "authenticated": True,
+                        "username": account["username"],
+                    },
+                    {"Set-Cookie": self.set_auth_cookie(token)},
+                )
+            except ValueError as error:
+                self.send_json(400, {"error": str(error)})
+            except sqlite3.Error:
+                logging.exception("Could not log in.")
+                self.send_json(500, {"error": "Could not log in."})
+            return
+        if path == "/api/auth/logout":
+            destroy_auth_session(self.auth_token())
+            self.send_json(
+                200,
+                {"configured": auth_account() is not None, "authenticated": False},
+                {"Set-Cookie": self.clear_auth_cookie()},
+            )
+            return
+        if path.startswith("/api/") and not self.require_authentication():
+            return
         wopi_route = WOPI_ROUTE.fullmatch(path)
         if wopi_route:
             self.handle_wopi_post(wopi_route)
@@ -3812,6 +4198,8 @@ class FieldnotesHandler(SimpleHTTPRequestHandler):
 
     def do_DELETE(self):
         path = urlsplit(self.path)
+        if path.path.startswith("/api/") and not self.require_authentication():
+            return
         if path.path in ("/api/documents/file", "/api/documents/folder"):
             relative_path = parse_qs(path.query).get("path", [""])[0]
             try:
@@ -3882,6 +4270,8 @@ class FieldnotesHandler(SimpleHTTPRequestHandler):
 
     def do_PUT(self):
         path = urlsplit(self.path).path
+        if path.startswith("/api/") and not self.require_authentication():
+            return
         if path == "/api/calendar/events":
             try:
                 event_id = save_calendar_event(

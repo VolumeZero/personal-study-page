@@ -256,8 +256,8 @@ a { color: inherit; text-decoration: none; }
 .status-light, .local-badge span { display: inline-block; flex: 0 0 auto; margin-top: 5px; width: 7px; height: 7px; border-radius: 50%; background: var(--mint); box-shadow: 0 0 9px color-mix(in srgb, var(--mint) 33%, transparent); }
 .sidebar-foot { display: grid; gap: 4px; margin: 17px 4px 0; color: var(--faint); font-size: 9px; letter-spacing: .08em; }
 .sidebar-foot strong { color: var(--muted); font: 500 9px var(--mono); letter-spacing: 0; }
-.sidebar-version-row { display: flex; align-items: center; gap: 7px; }
-.sidebar-update-label { color: var(--amber); font: 700 8px var(--mono); letter-spacing: .04em; }
+.sidebar-version-row { display: flex; min-height: 18px; align-items: center; gap: 7px; }
+.sidebar-update-label { display: inline-flex; align-items: center; min-height: 18px; padding: 2px 6px; border: 1px solid color-mix(in srgb, var(--amber) 48%, transparent); border-radius: 999px; background: color-mix(in srgb, var(--amber) 12%, transparent); color: var(--amber); font: 700 7px var(--mono); letter-spacing: .08em; line-height: 1; }
 .sidebar-update-label[hidden] { display: none; }
 .main-panel { min-height: 100vh; margin-left: 238px; }
 .topbar { height: 73px; padding: 0 5.2%; display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--base) 87%, transparent); }
@@ -268,6 +268,42 @@ a { color: inherit; text-decoration: none; }
 .local-badge { display: flex; align-items: center; gap: 8px; color: #9cabbc; font-size: 11px; }
 .local-badge span { width: 6px; height: 6px; margin: 0; }
 .avatar { width: 31px; height: 31px; display: grid; place-items: center; border: 1px solid #3a5261; border-radius: 50%; background: #1b303a; color: var(--mint); font: 500 10px var(--mono); }
+.profile-menu { position: relative; }
+.profile-menu-dropdown {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 10px);
+  width: 190px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.28);
+  z-index: 20;
+}
+.profile-menu-name {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+  font: 600 12px var(--mono);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.profile-menu-dropdown button {
+  width: 100%;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--ink);
+  text-align: left;
+  padding: 11px 12px;
+  font-size: 12px;
+  cursor: pointer;
+}
+.profile-menu-dropdown button:hover,
+.profile-menu-dropdown button:focus-visible {
+  background: var(--panel-light);
+}
 .page-content { max-width: 1220px; margin: 0 auto; padding: 43px 5.2% 60px; }
 .page-content.notes-page-wide { max-width: none; height: calc(100vh - 73px); height: calc(100dvh - 73px); min-height: 0; overflow: hidden; padding: 14px clamp(24px, 3vw, 56px); }
 .page-content.documents-page-wide { max-width: none; height: calc(100vh - 73px); height: calc(100dvh - 73px); min-height: 0; overflow: hidden; padding: 14px clamp(24px, 3vw, 56px); }
@@ -1068,4 +1104,143 @@ h1 { margin-bottom: 8px; font-size: clamp(29px, 3.2vw, 39px); line-height: 1.2; 
   .server-status-heading { margin-bottom: 5px; }
   .server-database-row { margin-top: 5px; padding-top: 4px; }
   .mobile-nav-close { margin-bottom: 4px; }
+}
+
+.auth-screen {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: var(--base-deep);
+}
+.auth-card {
+  width: min(420px, 100%);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--panel);
+  padding: 32px;
+  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.28);
+}
+.auth-brand {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  margin-bottom: 24px;
+  font: 800 20px var(--display);
+  letter-spacing: -1px;
+}
+.auth-brand-name {
+  color: var(--ink);
+}
+.auth-brand .brand-mark {
+  flex: 0 0 auto;
+  margin: 0;
+}
+.auth-card h1 {
+  margin: 0 0 8px;
+  font: 800 28px var(--display);
+  letter-spacing: -1px;
+}
+.auth-card p {
+  margin: 0 0 22px;
+  color: var(--muted);
+}
+.auth-card form {
+  display: grid;
+  gap: 14px;
+}
+.auth-card label {
+  display: grid;
+  gap: 7px;
+  color: #bcc8d7;
+  font-size: 13px;
+}
+.auth-card input {
+  width: 100%;
+  min-height: 44px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--base);
+  color: var(--ink);
+  padding: 10px 12px;
+}
+.auth-card .auth-status {
+  min-height: 20px;
+  margin: 4px 0 0;
+  color: var(--red);
+  font-size: 13px;
+}
+.auth-card .auth-help {
+  color: var(--muted);
+  margin: -4px 0 0;
+}
+.account-settings-card {
+  max-width: 930px;
+  margin-bottom: 15px;
+  padding: 20px 22px;
+}
+.account-settings-card > .section-heading {
+  padding: 0 0 16px;
+}
+.account-username-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 150px;
+  gap: 16px;
+  align-items: end;
+  max-width: none;
+}
+.account-username-form label,
+.account-password-form label {
+  display: grid;
+  gap: 7px;
+  color: #bcc8d7;
+  font-size: 13px;
+}
+.account-username-form input,
+.account-password-form input {
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 40px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--base);
+  color: var(--ink);
+  padding: 9px 11px;
+}
+.account-username-form [data-account-status],
+.account-password-form [data-account-password-status] {
+  grid-column: 1 / -1;
+  min-height: 18px;
+  margin: 0;
+  color: var(--muted);
+}
+.account-username-form .button,
+.account-password-form .button {
+  min-height: 40px;
+  height: 40px;
+  align-self: end;
+  white-space: nowrap;
+}
+.account-password-form {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr)) 150px;
+  gap: 16px;
+  align-items: end;
+  max-width: none;
+}
+@media (max-width: 720px) {
+  .account-username-form,
+  .account-password-form {
+    grid-template-columns: 1fr;
+  }
+  .account-username-form [data-account-status],
+  .account-password-form [data-account-password-status] {
+    grid-column: auto;
+  }
+}
+.avatar {
+  padding: 0;
+  cursor: pointer;
 }

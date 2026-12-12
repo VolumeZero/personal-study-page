@@ -14,12 +14,12 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/styles.css?v=83">
+    <link rel="stylesheet" href="/styles.css?v=96">
     <script src="/notes-editor.bundle.js?v=7" defer></script>
-    <script src="/app.js?v=100" defer></script>
+    <script src="/app.js?v=111" defer></script>
   </head>
   <body>
-    <div class="app-shell">
+    <div class="app-shell" id="app-shell">
       <aside id="sidebar" class="sidebar">
         <button class="mobile-nav-close" type="button" data-mobile-nav-close aria-label="Close navigation">×</button>
         <a class="brand" href="#" data-view="dashboard" aria-label="Fieldnotes home">
@@ -58,7 +58,7 @@
               <div class="server-database-row"><span>SQLite database</span><strong id="server-database-size">--</strong></div>
             </div>
           </section>
-          <div class="sidebar-foot"><span>YOUR PRIVATE STUDY SERVER</span><div class="sidebar-version-row"><strong id="sidebar-app-version">v1.0.0</strong><span class="sidebar-update-label" id="sidebar-update-label" hidden>UPDATE</span></div></div>
+          <div class="sidebar-foot"><span>YOUR PRIVATE STUDY SERVER</span><div class="sidebar-version-row"><strong id="sidebar-app-version">v1.0.0</strong><span class="sidebar-update-label" id="sidebar-update-label" hidden></span></div></div>
         </div>
       </aside>
       <main class="main-panel">
@@ -66,7 +66,14 @@
           <div class="breadcrumb"><span>Workspace</span><span class="crumb-slash">/</span><strong id="page-label">Overview</strong></div>
           <div class="topbar-right">
             <span class="local-badge"><span></span> Saved to your server</span>
-            <div class="avatar" aria-label="Your study space">FN</div>
+            <div class="profile-menu" id="profile-menu" hidden>
+              <button id="profile-button" class="avatar" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="profile-menu-dropdown">FN</button>
+              <div id="profile-menu-dropdown" class="profile-menu-dropdown" role="menu" hidden>
+                <div class="profile-menu-name" id="profile-menu-name"></div>
+                <button type="button" role="menuitem" data-view="account">Account settings</button>
+                <button type="button" role="menuitem" id="logout-button">Log out</button>
+              </div>
+            </div>
           </div>
         </header>
         <section id="app" class="page-content" aria-live="polite">

@@ -27,25 +27,19 @@ is recreated.
 
 ## Data and backups
 
-By default, Docker Compose stores files in these folders beside the Compose
+By default, Docker Compose stores files in folders beside the Compose
 configuration:
 
-| Host folder | Contents |
-| --- | --- |
-| `data/` | SQLite workspace database and quiz images |
-| `notes/` | Markdown notes |
-| `documents/` | Uploaded documents |
+| Host folder | Container folder | Contents |
+| --- | --- | --- |
+| `data/` | `/data` | SQLite workspace database and quiz images |
+| `notes/` | `/notes` | Markdown notes |
+| `documents/` | `/documents` | Uploaded documents |
 
-Back up these folders to preserve your workspace. To use different locations
-for notes or documents, set `NOTES_DIR` or `DOCUMENTS_DIR` in `.env`. For
-example:
-
-```env
-NOTES_DIR=/mnt/nas/study-notes
-DOCUMENTS_DIR=/mnt/nas/study-documents
-```
-
-Create the folders first and ensure Docker can write to them.
+To use other host locations, set `DATA_DIR`, `NOTES_DIR`, or `DOCUMENTS_DIR`
+before starting Compose. Docker Compose also accepts these values from a
+`.env` file in the project directory. Back up these folders to preserve your
+workspace.
 
 ## Features
 
@@ -60,24 +54,56 @@ Create the folders first and ensure Docker can write to them.
 
 ## Quiz imports
 
-For AI-generated quizzes, follow the format and package instructions in
-[AI.md](./AI.md). A `.quiz` package is a ZIP file containing `quiz.json` and,
-optionally, an `images/` folder.
+To generate a quiz with AI, give the AI
+[AI.md](./AI.md) together with the PDF, worksheet, notes, or other source
+material. Fieldnotes supports both a `.quiz` package and a raw JSON quiz file:
+
+- A `.quiz` package is a ZIP file containing `quiz.json` and, optionally, an
+  `images/` folder.
+- A raw `.json` file containing the quiz object is also supported. AI agents
+  may provide this format when no images are needed or when they cannot create
+  a `.quiz` package.
 
 In Fieldnotes, open **Quiz lab**, choose **Import quiz**, select a class and the
-`.quiz` file, then confirm the import.
+`.quiz` or `.json` file, then confirm the import.
+
+Quizzes can also be exported from the quiz library as shareable `.quiz` files,
+including quiz assets such as images when present. These files can be shared
+with others and imported into another Fieldnotes workspace.
 
 ## Optional Collabora editing
 
-Configure Collabora under **Settings → Collabora Online**. Fieldnotes, the
-Collabora URL, and the WOPI base URL must use HTTPS. The Collabora URL must be
-reachable from your browser, and the WOPI base URL must be reachable by the
-Collabora server. Use the same unique WOPI secret in Fieldnotes and Collabora,
-then select **Test connection**.
+Collabora Online is optional and allows supported office documents to be edited
+directly in Fieldnotes. Fieldnotes must use HTTPS, typically through a reverse
+proxy, and the Collabora server URL and WOPI base URL must also use HTTPS.
 
-Collabora is optional; file browsing and downloads work without it. Fieldnotes
-has no sign-in, so keep it and the Collabora server on a trusted network and
-do not expose the app publicly.
+Under **Settings → Collabora Online**:
+
+1. Enter the browser-reachable Collabora URL, such as
+   `https://office.example.com`.
+2. Enter the WOPI base URL reachable by Collabora, such as
+   `https://fieldnotes.example.com`.
+3. Enter the same WOPI secret in Fieldnotes and Collabora.
+4. Save the settings and select **Test connection**.
+
+Back up the data volume and keep Fieldnotes and Collabora private. Do not expose
+them publicly without HTTPS and authentication.
+
+## Authentication
+
+Fieldnotes uses one owner account. On the first visit, choose a username and
+create a password. Usernames must be 3–32 characters and can contain only
+letters, numbers, underscores, and hyphens. Passwords must be at least 8
+characters and include a letter, a number, and a special character.
+
+You can change the username or password under **Account**, opened from the
+profile menu in the top-right corner. Username and password changes require
+confirmation with the current password.
+
+Changing the password keeps the current session active and signs out other
+sessions. Use the profile menu in the top-right corner to sign out. If the
+password is forgotten, it must be reset by an administrator with access to the
+server and database; password reset is not exposed in the app.
 
 ## Install as a PWA
 
