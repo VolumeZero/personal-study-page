@@ -54,24 +54,51 @@ workspace.
 
 ## Quiz imports
 
-For AI-generated quizzes, follow the format and package instructions in
-[AI.md](./AI.md). A `.quiz` package is a ZIP file containing `quiz.json` and,
-optionally, an `images/` folder.
+To generate a quiz with AI, give the AI
+[AI.md](./AI.md) together with the PDF, worksheet, notes, or other source
+material. Fieldnotes supports both a `.quiz` package and a raw JSON quiz file:
+
+- A `.quiz` package is a ZIP file containing `quiz.json` and, optionally, an
+  `images/` folder.
+- A raw `.json` file containing the quiz object is also supported. AI agents
+  may provide this format when no images are needed or when they cannot create
+  a `.quiz` package.
 
 In Fieldnotes, open **Quiz lab**, choose **Import quiz**, select a class and the
-`.quiz` file, then confirm the import.
+`.quiz` or `.json` file, then confirm the import.
+
+Quizzes can also be exported from the quiz library as shareable `.quiz` files,
+including quiz assets such as images when present. These files can be shared
+with others and imported into another Fieldnotes workspace.
 
 ## Optional Collabora editing
 
-Configure Collabora under **Settings → Collabora Online**. Fieldnotes, the
-Collabora URL, and the WOPI base URL must use HTTPS. The Collabora URL must be
-reachable from your browser, and the WOPI base URL must be reachable by the
-Collabora server. Use the same unique WOPI secret in Fieldnotes and Collabora,
-then select **Test connection**.
+Collabora Online enables editing supported office documents directly in
+Fieldnotes. It is optional; file browsing and downloads work without it.
 
-Collabora is optional; file browsing and downloads work without it. Fieldnotes
-has no sign-in, so keep it and the Collabora server on a trusted network and
-do not expose the app publicly.
+For browser-based editing, Fieldnotes must be opened over HTTPS. The Collabora
+server URL and WOPI base URL must also use HTTPS. A reverse proxy, such as
+Nginx Proxy Manager, Caddy, or Traefik, is typically used to provide HTTPS
+for both services.
+
+To configure it:
+
+1. Set up a Collabora Online server that is reachable in a browser.
+2. In Fieldnotes, open **Settings → Collabora Online**.
+3. Enter the **Collabora server URL**, for example
+   `https://office.example.com`. This is the address your browser uses.
+4. Enter the **WOPI base URL**, for example
+   `https://fieldnotes.example.com`. This must be an address the Collabora
+   server can reach back to.
+5. Enter a random **WOPI secret** of at least 32 characters.
+6. Save the settings, then use **Test connection**. The test checks the
+   Collabora discovery endpoint; opening a document is the final check that
+   Collabora can reach the WOPI base URL.
+
+The WOPI secret is stored in Fieldnotes' SQLite database. Fieldnotes has no
+sign-in, so keep both services on a trusted private network and do not expose
+either app publicly unless you have added appropriate authentication and
+security controls.
 
 ## Install as a PWA
 
