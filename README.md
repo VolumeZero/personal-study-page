@@ -2,7 +2,8 @@
 
 Fieldnotes is a personal study workspace for courses, assignments, quizzes,
 notes, and documents. It runs with Docker Compose and stores your data on the
-host.
+host. It is tailored for students in Networking and CCNA courses, with built-in
+networking tools and study workflows.
 
 ## Install
 
