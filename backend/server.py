@@ -657,23 +657,7 @@ def move_note(source_path, destination_folder):
         raise FileExistsError("A note with that name already exists in the destination folder.")
 
     content = source.read_text(encoding="utf-8")
-
-    def update_note_image_path(match):
-        image_url = match.group(0)
-        parts = urlsplit(image_url)
-        if parts.path != "/api/notes/images":
-            return image_url
-        query = parse_qs(parts.query, keep_blank_values=True)
-        if query.get("path") != [source_path]:
-            return image_url
-        query["path"] = [destination_path]
-        return urlunsplit(("", "", parts.path, urlencode(query, doseq=True), ""))
-
-    content = re.sub(
-        r"/api/notes/images\?[^\s)>]+",
-        update_note_image_path,
-        content,
-    )
+    content = rewrite_note_image_paths(content, source_path, destination_path)
 
     source_images = note_image_directory(source_path)
     destination_image_root = target.parent / NOTE_IMAGE_DIRECTORY
@@ -715,6 +699,233 @@ def move_note(source_path, destination_folder):
         raise
 
     return destination_path, content
+
+
+def rewrite_note_image_paths(content, source_path, destination_path):
+    def update_note_image_path(match):
+        image_url = match.group(0)
+        parts = urlsplit(image_url)
+        if parts.path != "/api/notes/images":
+            return image_url
+        query = parse_qs(parts.query, keep_blank_values=True)
+        if query.get("path") != [source_path]:
+            return image_url
+        query["path"] = [destination_path]
+        return urlunsplit(("", "", parts.path, urlencode(query, doseq=True), ""))
+
+    return re.sub(r"/api/notes/images\?[^\s)>]+", update_note_image_path, content)
+
+
+def move_notes_folder(source_path, destination_folder, destination_name=None):
+    source = notes_path(source_path)
+    destination = notes_path(destination_folder, allow_root=True)
+    if not source.is_dir():
+        raise FileNotFoundError("The class notes folder does not exist.")
+    if not destination.is_dir():
+        raise FileNotFoundError("The destination notes folder does not exist.")
+
+    folder_name = destination_name or source.name
+    notes_path(folder_name)
+    if "/" in folder_name:
+        raise ValueError("The destination folder name must be a single path segment.")
+    destination_path = f"{destination_folder}/{folder_name}" if destination_folder else folder_name
+    target = notes_path(destination_path)
+    if target.exists():
+        raise FileExistsError("A notes folder with that name already exists in the destination.")
+
+    note_moves = []
+    existing_image_entries = set()
+    source_image_hashes = set()
+    for current, directory_names, file_names in os.walk(source, followlinks=False):
+        current_path = Path(current)
+        for directory_name in directory_names:
+            if (current_path / directory_name).is_symlink():
+                raise ValueError("Symbolic links are not supported in the notes folder.")
+            if directory_name == NOTE_IMAGE_DIRECTORY:
+                image_root = current_path / directory_name
+                for child in image_root.iterdir():
+                    if child.is_symlink():
+                        raise ValueError("Symbolic links are not supported in the notes folder.")
+                    existing_image_entries.add(child.name)
+        directory_names[:] = [
+            name for name in directory_names if name != NOTE_IMAGE_DIRECTORY
+        ]
+        for file_name in file_names:
+            file_path = current_path / file_name
+            if file_path.is_symlink():
+                raise ValueError("Symbolic links are not supported in the notes folder.")
+            relative_path = file_path.relative_to(source)
+            if NOTE_IMAGE_DIRECTORY in relative_path.parts:
+                continue
+            if file_path.suffix.lower() != ".md":
+                continue
+            old_note_path = f"{source_path}/{relative_path.as_posix()}"
+            new_note_path = f"{destination_path}/{relative_path.as_posix()}"
+            old_images = hashlib.sha256(old_note_path.encode("utf-8")).hexdigest()
+            new_images = hashlib.sha256(new_note_path.encode("utf-8")).hexdigest()
+            if (file_path.parent / NOTE_IMAGE_DIRECTORY / old_images).is_dir():
+                source_image_hashes.add(old_images)
+            note_moves.append((relative_path, old_note_path, new_note_path, old_images, new_images))
+
+    for _, _, _, _, new_images in note_moves:
+        if new_images in existing_image_entries and new_images not in source_image_hashes:
+            raise FileExistsError("Image data already exists for a note in the destination folder.")
+
+    original_contents = {
+        old_note_path: (source / relative_path).read_text(encoding="utf-8")
+        for relative_path, old_note_path, _, _, _ in note_moves
+    }
+    rewritten_contents = {
+        old_note_path: rewrite_note_image_paths(
+            original_contents[old_note_path], old_note_path, new_note_path
+        )
+        for _, old_note_path, new_note_path, _, _ in note_moves
+    }
+
+    source.rename(target)
+    moved_images = []
+    finalized_images = []
+    updated_notes = []
+    try:
+        for relative_path, old_note_path, new_note_path, old_images, new_images in note_moves:
+            note_parent = target / relative_path.parent
+            image_root = note_parent / NOTE_IMAGE_DIRECTORY
+            old_image_path = image_root / old_images
+            if old_image_path.exists():
+                temporary_image_path = image_root / f".moving-{uuid.uuid4().hex}"
+                old_image_path.rename(temporary_image_path)
+                moved_images.append((temporary_image_path, image_root / new_images, old_image_path))
+        for temporary_image_path, new_image_path, old_image_path in moved_images:
+            temporary_image_path.rename(new_image_path)
+            finalized_images.append((new_image_path, old_image_path))
+        for relative_path, old_note_path, _, _, _ in note_moves:
+            new_note_file = target / relative_path
+            new_note_file.write_text(rewritten_contents[old_note_path], encoding="utf-8", newline="\n")
+            updated_notes.append(new_note_file)
+    except OSError:
+        for note_file in updated_notes:
+            old_note_path = next(
+                old_path for rel_path, old_path, _, _, _ in note_moves
+                if target / rel_path == note_file
+            )
+            try:
+                note_file.write_text(original_contents[old_note_path], encoding="utf-8", newline="\n")
+            except OSError:
+                logging.exception("Could not restore a note after a failed folder move.")
+        for current_image_path, old_image_path in reversed(finalized_images):
+            try:
+                if current_image_path.exists():
+                    current_image_path.rename(old_image_path)
+            except OSError:
+                logging.exception("Could not restore note images after a failed folder move.")
+        for temporary_image_path, _, old_image_path in reversed(moved_images[len(finalized_images):]):
+            try:
+                if temporary_image_path.exists():
+                    temporary_image_path.rename(old_image_path)
+            except OSError:
+                logging.exception("Could not restore staged note images after a failed folder move.")
+        try:
+            target.rename(source)
+        except OSError:
+            logging.exception("Could not restore the notes folder after a failed move.")
+        raise
+
+    return destination_path
+
+
+def set_class_archived(class_id, archived):
+    class_id = required_text(class_id, "Class id")
+    if type(archived) is not bool:
+        raise ValueError("Archived must be true or false.")
+
+    connection = connect_database()
+    created_archive_root = False
+    moved_folder = ""
+    original_folder = ""
+    try:
+        row = connection.execute(
+            "SELECT name, notes_folder, archived FROM classes WHERE id = ?",
+            (class_id,),
+        ).fetchone()
+        if row is None:
+            raise FileNotFoundError("Class not found.")
+        if bool(row["archived"]) == archived:
+            return read_workspace()
+
+        original_folder = row["notes_folder"] or class_notes_folder_name(row["name"])
+        archive_folder_name = class_notes_folder_name(row["name"])
+        if archived and original_folder.lower() == "archived":
+            raise FileExistsError("Rename this class before archiving because its notes folder is named Archived.")
+        source_folder = f"Archived/{archive_folder_name}" if not archived else original_folder
+        destination_parent = "" if not archived else "Archived"
+        destination_name = original_folder if not archived else archive_folder_name
+
+        if archived:
+            archive_root = notes_path("Archived")
+            if not archive_root.exists():
+                archive_root.mkdir()
+                created_archive_root = True
+            elif not archive_root.is_dir():
+                raise FileExistsError("A note file named Archived already exists.")
+
+        moved_folder = move_notes_folder(source_folder, destination_parent, destination_name)
+        old_prefix = source_folder
+        new_prefix = moved_folder
+
+        def move_pinned_path(path):
+            if path == old_prefix:
+                return new_prefix
+            if path.startswith(f"{old_prefix}/"):
+                return f"{new_prefix}{path[len(old_prefix):]}"
+            return path
+
+        with connection:
+            metadata = {
+                item["name"]: item["value"]
+                for item in connection.execute(
+                    "SELECT name, value FROM app_metadata WHERE name IN ('pinned_notes', 'pinned_note_folders')"
+                )
+            }
+            pinned_notes = [
+                move_pinned_path(path)
+                for path in json.loads(metadata.get("pinned_notes", "[]"))
+            ]
+            pinned_folders = [
+                move_pinned_path(path)
+                for path in json.loads(metadata.get("pinned_note_folders", "[]"))
+            ]
+            connection.execute(
+                "UPDATE classes SET archived = ? WHERE id = ?",
+                (int(archived), class_id),
+            )
+            connection.executemany(
+                """
+                INSERT INTO app_metadata (name, value) VALUES (?, ?)
+                ON CONFLICT(name) DO UPDATE SET value = excluded.value
+                """,
+                [
+                    ("pinned_notes", json.dumps(pinned_notes, ensure_ascii=False)),
+                    ("pinned_note_folders", json.dumps(pinned_folders, ensure_ascii=False)),
+                ],
+            )
+    except Exception:
+        if moved_folder:
+            source_parent = source_folder.rpartition("/")[0]
+            source_name = source_folder.rsplit("/", 1)[-1]
+            try:
+                move_notes_folder(moved_folder, source_parent, source_name)
+            except Exception:
+                logging.exception("Could not restore a class notes folder after archive failed.")
+        if created_archive_root:
+            try:
+                notes_path("Archived").rmdir()
+            except OSError:
+                logging.exception("Could not remove the empty archive folder after archive failed.")
+        raise
+    finally:
+        connection.close()
+
+    return read_workspace()
 
 
 def valid_note_image(content_type, image_data):
@@ -1193,7 +1404,9 @@ def initialize_database():
                 name TEXT NOT NULL,
                 instructor TEXT NOT NULL DEFAULT '',
                 details TEXT NOT NULL DEFAULT '',
-                color TEXT NOT NULL DEFAULT ''
+                color TEXT NOT NULL DEFAULT '',
+                archived INTEGER NOT NULL DEFAULT 0 CHECK (archived IN (0, 1)),
+                notes_folder TEXT NOT NULL DEFAULT ''
             );
             CREATE TABLE IF NOT EXISTS assignments (
                 id TEXT PRIMARY KEY,
@@ -1249,6 +1462,25 @@ def initialize_database():
             with connection:
                 connection.execute(
                     "ALTER TABLE classes ADD COLUMN color TEXT NOT NULL DEFAULT ''"
+                )
+        if "archived" not in class_columns:
+            with connection:
+                connection.execute(
+                    "ALTER TABLE classes ADD COLUMN archived INTEGER NOT NULL DEFAULT 0 CHECK (archived IN (0, 1))"
+                )
+        if "notes_folder" not in class_columns:
+            with connection:
+                connection.execute(
+                    "ALTER TABLE classes ADD COLUMN notes_folder TEXT NOT NULL DEFAULT ''"
+                )
+        with connection:
+            classes_without_notes_folder = connection.execute(
+                "SELECT id, name FROM classes WHERE notes_folder = ''"
+            ).fetchall()
+            for row in classes_without_notes_folder:
+                connection.execute(
+                    "UPDATE classes SET notes_folder = ? WHERE id = ?",
+                    (class_notes_folder_name(row["name"]), row["id"]),
                 )
         assignment_columns = {
             row["name"] for row in connection.execute("PRAGMA table_info(assignments)")
@@ -1310,6 +1542,9 @@ def initialize_database():
             connection.execute(
                 "INSERT OR IGNORE INTO app_metadata (name, value) VALUES ('pinned_notes', '[]')"
             )
+            connection.execute(
+                "INSERT OR IGNORE INTO app_metadata (name, value) VALUES ('pinned_note_folders', '[]')"
+            )
             connection.executemany(
                 "INSERT OR IGNORE INTO app_metadata (name, value) VALUES (?, ?)",
                 [
@@ -1338,10 +1573,12 @@ def read_workspace():
                 "instructor": row["instructor"],
                 "details": row["details"],
                 "color": row["color"] or CLASS_COLORS[index % len(CLASS_COLORS)],
+                "archived": bool(row["archived"]),
+                "notesFolder": row["notes_folder"],
             }
             for index, row in enumerate(
                 connection.execute(
-                    "SELECT id, name, instructor, details, color FROM classes ORDER BY rowid"
+                    "SELECT id, name, instructor, details, color, archived, notes_folder FROM classes ORDER BY rowid"
                 )
             )
         ]
@@ -1379,7 +1616,7 @@ def read_workspace():
         metadata = {
             row["name"]: row["value"]
             for row in connection.execute(
-                "SELECT name, value FROM app_metadata WHERE name IN ('theme', 'browser_storage_migrated', 'mobile_nav_side', 'dashboard_layout', 'pinned_notes')"
+                "SELECT name, value FROM app_metadata WHERE name IN ('theme', 'browser_storage_migrated', 'mobile_nav_side', 'dashboard_layout', 'pinned_notes', 'pinned_note_folders')"
             )
         }
     return {
@@ -1396,6 +1633,7 @@ def read_workspace():
             metadata.get("dashboard_layout", json.dumps(DEFAULT_DASHBOARD_LAYOUT))
         ),
         "pinnedNotes": json.loads(metadata.get("pinned_notes", "[]")),
+        "pinnedNoteFolders": json.loads(metadata.get("pinned_note_folders", "[]")),
         "browserStorageMigrated": metadata.get("browser_storage_migrated") == "1",
     }
 
@@ -1457,6 +1695,7 @@ def validate_workspace(data):
     browser_storage_migrated = data.get("browserStorageMigrated", False)
     dashboard_layout = data.get("dashboardLayout", DEFAULT_DASHBOARD_LAYOUT)
     pinned_notes = data.get("pinnedNotes", [])
+    pinned_note_folders = data.get("pinnedNoteFolders", [])
     if not isinstance(quiz_drafts, list):
         raise ValueError("quizDrafts must be an array.")
     if not isinstance(paused_quiz_runs, dict):
@@ -1501,6 +1740,21 @@ def validate_workspace(data):
         if note_path.suffix.lower() != ".md":
             raise ValueError("Only Markdown note files can be pinned.")
         pinned_note_paths.add(path)
+    if not isinstance(pinned_note_folders, list) or len(pinned_note_folders) > 20:
+        raise ValueError("Pinned note folders must be an array of at most 20 paths.")
+    pinned_folder_paths = set()
+    for path in pinned_note_folders:
+        if not isinstance(path, str) or len(path) > 500:
+            raise ValueError("Pinned note folder paths must be strings of at most 500 characters.")
+        if path in pinned_folder_paths:
+            raise ValueError("Pinned note folder paths must be unique.")
+        try:
+            folder_path = notes_path(path)
+        except ValueError as error:
+            raise ValueError("Pinned note folders must use valid paths inside the notes folder.") from error
+        if folder_path.suffix.lower() == ".md":
+            raise ValueError("Only folders can be pinned as note folders.")
+        pinned_folder_paths.add(path)
     class_ids = set()
     class_names = set()
     class_folder_names = set()
@@ -1516,10 +1770,16 @@ def validate_workspace(data):
         if normalized_name in class_names:
             raise ValueError("Class names must be unique, ignoring case.")
         class_names.add(normalized_name)
-        normalized_folder_name = class_notes_folder_name(name).lower()
+        notes_folder = item.get("notesFolder", class_notes_folder_name(name))
+        if not isinstance(notes_folder, str) or class_notes_folder_name(notes_folder) != notes_folder:
+            raise ValueError("Class notesFolder must be a normalized folder name.")
+        normalized_folder_name = notes_folder.lower()
         if normalized_folder_name in class_folder_names:
             raise ValueError("Class names must map to unique notes folders.")
         class_folder_names.add(normalized_folder_name)
+        archived = item.get("archived", False)
+        if type(archived) is not bool:
+            raise ValueError("Class archived must be true or false.")
         required_text(item.get("instructor", ""), "Instructor", allow_empty=True)
         required_text(item.get("details", ""), "Class details", allow_empty=True)
         color = item.get("color", "")
@@ -3103,6 +3363,24 @@ class FieldnotesHandler(SimpleHTTPRequestHandler):
         if wopi_route:
             self.handle_wopi_post(wopi_route)
             return
+        if path == "/api/classes/archive":
+            try:
+                data = self.read_json_body(4096)
+                state = set_class_archived(data.get("classId"), data.get("archived"))
+                self.send_json(200, state)
+            except FileExistsError as error:
+                self.send_json(409, {"error": str(error)})
+            except FileNotFoundError as error:
+                self.send_json(404, {"error": str(error)})
+            except ValueError as error:
+                self.send_json(400, {"error": str(error)})
+            except sqlite3.Error:
+                logging.exception("Could not update class archive status.")
+                self.send_json(500, {"error": "Could not update the class archive status."})
+            except OSError:
+                logging.exception("Could not move class notes.")
+                self.send_json(500, {"error": "Could not move the class notes folder."})
+            return
         if path == "/api/settings/collabora/test":
             try:
                 if self.read_json_body(1024):
@@ -3568,6 +3846,9 @@ class FieldnotesHandler(SimpleHTTPRequestHandler):
         if path.path in ("/api/notes/file", "/api/notes/folder"):
             relative_path = parse_qs(path.query).get("path", [""])[0]
             try:
+                if path.path == "/api/notes/folder" and relative_path.casefold() == "archived":
+                    self.send_json(400, {"error": "The Archived folder is protected and cannot be deleted."})
+                    return
                 target = notes_path(relative_path)
                 if path.path == "/api/notes/file":
                     if target.suffix.lower() != ".md" or not target.is_file():
@@ -3655,8 +3936,13 @@ class FieldnotesHandler(SimpleHTTPRequestHandler):
 
         connection = connect_database()
         created_note_folders = []
+        moved_deleted_class_folders = []
+        created_archive_root = False
+        database_saved = False
 
         def cleanup_created_note_folders():
+            if database_saved:
+                return
             for folder in reversed(created_note_folders):
                 try:
                     folder.rmdir()
@@ -3666,18 +3952,90 @@ class FieldnotesHandler(SimpleHTTPRequestHandler):
                         exc_info=True,
                     )
 
+        def rollback_deleted_class_note_moves():
+            if database_saved:
+                return
+            for moved_folder, source_parent, source_name in reversed(moved_deleted_class_folders):
+                try:
+                    move_notes_folder(moved_folder, source_parent, source_name)
+                except OSError:
+                    logging.exception("Could not restore a deleted class notes folder after workspace save failed.")
+            if created_archive_root:
+                try:
+                    notes_path("Archived").rmdir()
+                except OSError:
+                    logging.warning("Could not remove the empty archive folder after workspace save failed.", exc_info=True)
+
         try:
             removed_quiz_ids = set()
             with connection:
-                existing_class_ids = {
-                    row["id"] for row in connection.execute("SELECT id FROM classes")
+                existing_classes = {
+                    row["id"]: row
+                    for row in connection.execute(
+                        "SELECT id, name, notes_folder, archived FROM classes"
+                    )
                 }
+                existing_class_ids = set(existing_classes)
                 existing_quiz_ids = {
                     row["id"] for row in connection.execute("SELECT id FROM quizzes")
                 }
                 incoming_class_ids = {item["id"] for item in data["classes"]}
                 incoming_quiz_ids = {item["id"] for item in data["quizzes"]}
                 removed_quiz_ids = existing_quiz_ids - incoming_quiz_ids
+                removed_classes = [
+                    existing_classes[class_id]
+                    for class_id in existing_class_ids - incoming_class_ids
+                ]
+                if removed_classes:
+                    archive_root = notes_path("Archived")
+                    if not archive_root.exists():
+                        archive_root.mkdir()
+                        created_archive_root = True
+                    elif not archive_root.is_dir():
+                        raise FileExistsError("A note file named Archived already exists.")
+
+                    note_folder_moves = []
+                    for removed_class in removed_classes:
+                        archive_name = class_notes_folder_name(removed_class["name"])
+                        source_folder = (
+                            f"Archived/{archive_name}"
+                            if removed_class["archived"]
+                            else removed_class["notes_folder"] or archive_name
+                        )
+                        if source_folder == "Archived":
+                            continue
+                        destination_folder = f"Archived/{archive_name}"
+                        if source_folder == destination_folder:
+                            continue
+                        source = notes_path(source_folder)
+                        if not source.exists():
+                            continue
+                        if not source.is_dir():
+                            raise FileExistsError("A class notes path is not a folder.")
+                        moved_folder = move_notes_folder(source_folder, "Archived", archive_name)
+                        moved_deleted_class_folders.append(
+                            (moved_folder, source_folder.rpartition("/")[0], source_folder.rsplit("/", 1)[-1])
+                        )
+                        note_folder_moves.append((source_folder, moved_folder))
+
+                    def move_pinned_path(note_path):
+                        for old_prefix, new_prefix in note_folder_moves:
+                            if note_path == old_prefix:
+                                return new_prefix
+                            if note_path.startswith(f"{old_prefix}/"):
+                                return f"{new_prefix}{note_path[len(old_prefix):]}"
+                        return note_path
+
+                    data["pinnedNotes"] = [
+                        move_pinned_path(note_path)
+                        for note_path in data.get("pinnedNotes", [])
+                    ]
+                    pinned_folders = [
+                        move_pinned_path(folder)
+                        for folder in data.get("pinnedNoteFolders", [])
+                    ]
+                    data["pinnedNoteFolders"] = pinned_folders
+
                 for item in data["classes"]:
                     if item["id"] in existing_class_ids:
                         continue
@@ -3697,13 +4055,15 @@ class FieldnotesHandler(SimpleHTTPRequestHandler):
                     connection.execute("DELETE FROM classes WHERE id = ?", (class_id,))
                 connection.executemany(
                     """
-                    INSERT INTO classes (id, name, instructor, details, color)
-                    VALUES (?, ?, ?, ?, ?)
+                    INSERT INTO classes (id, name, instructor, details, color, archived, notes_folder)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
                     ON CONFLICT(id) DO UPDATE SET
                         name = excluded.name,
                         instructor = excluded.instructor,
                         details = excluded.details,
-                        color = excluded.color
+                        color = excluded.color,
+                        archived = excluded.archived,
+                        notes_folder = excluded.notes_folder
                     """,
                     [
                         (
@@ -3712,6 +4072,8 @@ class FieldnotesHandler(SimpleHTTPRequestHandler):
                             item.get("instructor", ""),
                             item.get("details", ""),
                             item.get("color", ""),
+                            int(item.get("archived", False)),
+                            item.get("notesFolder") or class_notes_folder_name(item["name"]),
                         )
                         for item in data["classes"]
                     ],
@@ -3785,24 +4147,33 @@ class FieldnotesHandler(SimpleHTTPRequestHandler):
                             "pinned_notes",
                             json.dumps(data.get("pinnedNotes", []), ensure_ascii=False),
                         ),
+                        (
+                            "pinned_note_folders",
+                            json.dumps(data.get("pinnedNoteFolders", []), ensure_ascii=False),
+                        ),
                     ],
                 )
+            database_saved = True
             if removed_quiz_ids:
                 remove_quiz_assets(removed_quiz_ids)
         except FileExistsError:
+            rollback_deleted_class_note_moves()
             cleanup_created_note_folders()
-            self.send_json(409, {"error": "A file already exists with a new class notes folder name."})
+            self.send_json(409, {"error": "A notes folder already exists at the archive destination or a new class notes folder."})
             return
         except ValueError as error:
+            rollback_deleted_class_note_moves()
             cleanup_created_note_folders()
             self.send_json(409, {"error": str(error)})
             return
         except OSError:
+            rollback_deleted_class_note_moves()
             cleanup_created_note_folders()
-            logging.exception("Could not create a notes folder for a new class.")
-            self.send_json(500, {"error": "Could not create a notes folder for a new class."})
+            logging.exception("Could not archive deleted class notes or create a notes folder for a new class.")
+            self.send_json(500, {"error": "Could not move class notes into Archived or create a notes folder for a new class."})
             return
         except sqlite3.Error:
+            rollback_deleted_class_note_moves()
             cleanup_created_note_folders()
             logging.exception("Could not save the SQLite workspace.")
             self.send_json(500, {"error": "Could not save the workspace database."})

@@ -36,6 +36,7 @@ const DEFAULT_DASHBOARD_LAYOUT = {
   wide: ["weeklySchedule"]
 };
 const MAX_PINNED_NOTES = 20;
+const MAX_PINNED_NOTE_FOLDERS = 20;
 const MAX_NOTE_IMPORT_FILE_SIZE = 2 * 1024 * 1024;
 const MAX_NOTE_IMPORT_REQUEST_SIZE = 2 * 1024 * 1024;
 const app = document.querySelector("#app");
@@ -48,6 +49,7 @@ const MAX_IMAGE_PDF_TOTAL_SIZE = 100 * 1024 * 1024;
 const IMAGE_PDF_EXTENSIONS = new Set([".bmp", ".gif", ".jpeg", ".jpg", ".png", ".tif", ".tiff", ".webp"]);
 let selectedImageFiles = [];
 let page = "dashboard";
+let classArchiveView = "active";
 let activeTheme = "network";
 let workspace = {
   classes: [],
@@ -63,6 +65,7 @@ let workspace = {
     wide: [...DEFAULT_DASHBOARD_LAYOUT.wide]
   },
   pinnedNotes: [],
+  pinnedNoteFolders: [],
   theme: "network",
   mobileNavSide: "right",
   browserStorageMigrated: false
@@ -72,6 +75,7 @@ let calendarEvents = [];
 let calendarRequestId = 0;
 let quizLibrary = [];
 let quizClassFilter = "all";
+let quizArchiveView = "active";
 let collapsedQuizClassGroups = new Set();
 let activeQuiz = null;
 let activeQuizOptionOrders = [];
@@ -167,8 +171,18 @@ function classNotesFolderName(name) {
 
 function classForNotesFolder(folder) {
   if (folder.includes("/")) return null;
-  const folderName = classNotesFolderName(folder).toLowerCase();
-  return workspace.classes.find((item) => classNotesFolderName(item.name).toLowerCase() === folderName) ?? null;
+  const folderName = folder.toLowerCase();
+  return workspace.classes.find((item) => (
+    (item.notesFolder ?? classNotesFolderName(item.name)).toLowerCase() === folderName
+  )) ?? null;
+}
+
+function activeClasses() {
+  return workspace.classes.filter((item) => !item.archived);
+}
+
+function archivedClasses() {
+  return workspace.classes.filter((item) => item.archived);
 }
 
 function formatBytes(bytes) {
@@ -240,6 +254,16 @@ async function readServerWorkspace() {
   if (!data || !Array.isArray(data.classes) || !Array.isArray(data.assignments) || !Array.isArray(data.quizzes)) {
     throw new Error("The server returned workspace data in an unexpected format.");
   }
+  data.classes = data.classes.map((item) => {
+    if (!item || typeof item !== "object" || typeof item.name !== "string") {
+      throw new Error("The server returned an invalid class.");
+    }
+    if (item.archived == null) item.archived = false;
+    if (typeof item.archived !== "boolean") throw new Error("The server returned an invalid class archive status.");
+    if (item.notesFolder == null) item.notesFolder = classNotesFolderName(item.name);
+    if (typeof item.notesFolder !== "string") throw new Error("The server returned an invalid class notes folder.");
+    return item;
+  });
   if (data.quizClasses == null) data.quizClasses = {};
   if (typeof data.quizClasses !== "object" || Array.isArray(data.quizClasses)) {
     throw new Error("The server returned quiz class assignments in an unexpected format.");
@@ -270,6 +294,10 @@ async function readServerWorkspace() {
   if (!Array.isArray(data.pinnedNotes) || !data.pinnedNotes.every((path) => typeof path === "string")) {
     throw new Error("The server returned invalid pinned notes.");
   }
+  data.pinnedNoteFolders ??= [];
+  if (!Array.isArray(data.pinnedNoteFolders) || !data.pinnedNoteFolders.every((path) => typeof path === "string")) {
+    throw new Error("The server returned invalid pinned note folders.");
+  }
   data.browserStorageMigrated ??= false;
   if (typeof data.browserStorageMigrated !== "boolean") {
     throw new Error("The server returned an invalid browser storage migration status.");
@@ -287,6 +315,7 @@ function readLegacyWorkspace() {
       data.bestQuizResults ??= {};
       data.quizDrafts ??= [];
       data.pausedQuizRuns ??= {};
+      data.pinnedNoteFolders ??= [];
       data.theme ??= "network";
       data.classes = data.classes.filter((item) => item?.id !== LEGACY_DEFAULT_CLASS_ID);
       data.assignments = data.assignments.filter((item) => item?.classId !== LEGACY_DEFAULT_CLASS_ID);
@@ -334,6 +363,9 @@ async function loadWorkspace() {
   }
   if (!Array.isArray(workspace.pinnedNotes) || !workspace.pinnedNotes.every((path) => typeof path === "string")) {
     workspace.pinnedNotes = [];
+  }
+  if (!Array.isArray(workspace.pinnedNoteFolders) || !workspace.pinnedNoteFolders.every((path) => typeof path === "string")) {
+    workspace.pinnedNoteFolders = [];
   }
   workspace.browserStorageMigrated = savedWorkspace.browserStorageMigrated;
   normalizeClassColors();
@@ -1245,7 +1277,9 @@ async function renderCalendar() {
 function renderCalendarGrid(gridStart, start, end) {
   const monthLabel = calendarDate.toLocaleDateString(undefined, { month: "long", year: "numeric" });
   const today = dateKey(new Date());
-  const classRows = workspace.classes.map((item, index) => `
+  const classes = activeClasses();
+  const classIds = new Set(classes.map((item) => item.id));
+  const classRows = classes.map((item, index) => `
     <span class="calendar-legend-item"><i style="--course-color:${classColor(item, index)}"></i>${escapeHtml(item.name)}</span>`).join("");
   const weekdays = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
     .map((day) => `<span>${day}</span>`).join("");
@@ -1254,8 +1288,8 @@ function renderCalendarGrid(gridStart, start, end) {
     date.setDate(gridStart.getDate() + index);
     const key = dateKey(date);
     const inMonth = date.getMonth() === calendarDate.getMonth();
-    const dayEvents = calendarEvents.filter((item) => item.date === key);
-    const assignments = workspace.assignments.filter((item) => item.dueDate === key);
+    const dayEvents = calendarEvents.filter((item) => item.date === key && classIds.has(item.classId));
+    const assignments = workspace.assignments.filter((item) => item.dueDate === key && classIds.has(item.classId));
     const eventRows = dayEvents.map((item) => `
       <button class="calendar-event" type="button" data-edit-calendar-event="${escapeHtml(item.eventId)}" style="--course-color:${calendarClassColor(item.classId, item.classColor)}" title="${escapeHtml(`${item.startTime}–${item.endTime} · ${item.className} · ${item.title}`)}">
         <span class="calendar-event-time">${escapeHtml(item.startTime)}</span><strong>${escapeHtml(item.title)}</strong><small>${escapeHtml(item.type)}</small>
@@ -1269,7 +1303,7 @@ function renderCalendarGrid(gridStart, start, end) {
       <div class="calendar-day-events">${eventRows}${assignmentRows}</div>
     </article>`;
   }).join("");
-  const addEventButton = workspace.classes.length
+  const addEventButton = classes.length
     ? `<button class="button button-primary" data-add-calendar-event>＋ Add event</button>`
     : `<button class="button button-primary" data-view="classes">＋ Add a class first</button>`;
 
@@ -1659,7 +1693,7 @@ function renderNoteList() {
   const childFolders = notesIndex.folders.filter((folder) => {
     const parent = folder.includes("/") ? folder.slice(0, folder.lastIndexOf("/")) : "";
     return parent === currentNoteFolder;
-  });
+  }).sort((a, b) => Number(b === "Archived") - Number(a === "Archived"));
   const noteFiles = notesIndex.files.filter((file) => {
     const parent = file.path.includes("/") ? file.path.slice(0, file.path.lastIndexOf("/")) : "";
     return parent === currentNoteFolder;
@@ -1671,7 +1705,8 @@ function renderNoteList() {
     const classFolderStyle = classFolder ? ` style="--course-color:${classColor(classFolder)}"` : "";
     return `<div class="note-browser-item">
       <button class="note-list-item note-folder-item${classFolderClass}"${classFolderStyle} data-open-note-folder="${escapeHtml(folder)}"><span class="note-folder-icon" aria-hidden="true">▰</span><span class="note-list-copy"><strong>${escapeHtml(name)}</strong><small>Folder</small></span><span class="note-item-arrow">›</span></button>
-      <button class="icon-button note-delete-button" type="button" data-delete-note-folder="${escapeHtml(folder)}" aria-label="Delete folder ${escapeHtml(name)}" title="Delete folder">×</button>
+      ${folder.toLowerCase() === "archived" ? "" : renderNoteFolderPinButton(folder)}
+      ${folder.toLowerCase() === "archived" ? "" : `<button class="icon-button note-delete-button" type="button" data-delete-note-folder="${escapeHtml(folder)}" aria-label="Delete folder ${escapeHtml(name)}" title="Delete folder">×</button>`}
     </div>`;
   }).join("");
   const fileRows = noteFiles.map((file) => `
@@ -1692,6 +1727,12 @@ function renderNotePinButton(path) {
   return `<button class="icon-button note-pin-button ${pinned ? "is-pinned" : ""}" type="button" data-toggle-pinned-note="${escapeHtml(path)}" aria-pressed="${pinned}" aria-label="${label} ${escapeHtml(path)}" title="${label}">${pinned ? "★" : "☆"}</button>`;
 }
 
+function renderNoteFolderPinButton(path) {
+  const pinned = workspace.pinnedNoteFolders.includes(path);
+  const label = pinned ? "Unpin folder" : "Pin folder";
+  return `<button class="icon-button note-pin-button ${pinned ? "is-pinned" : ""}" type="button" data-toggle-pinned-note-folder="${escapeHtml(path)}" aria-pressed="${pinned}" aria-label="${label} ${escapeHtml(path)}" title="${label}">${pinned ? "★" : "☆"}</button>`;
+}
+
 async function togglePinnedNote(path) {
   const isPinned = workspace.pinnedNotes.includes(path);
   if (!isPinned && workspace.pinnedNotes.length >= MAX_PINNED_NOTES) {
@@ -1708,6 +1749,31 @@ async function togglePinnedNote(path) {
       if (button.dataset.togglePinnedNote !== path) return;
       const pinned = workspace.pinnedNotes.includes(path);
       const label = pinned ? "Unpin note" : "Pin note";
+      button.classList.toggle("is-pinned", pinned);
+      button.setAttribute("aria-pressed", String(pinned));
+      button.setAttribute("aria-label", `${label} ${path}`);
+      button.title = label;
+      button.textContent = pinned ? "★" : "☆";
+    });
+  }
+}
+
+async function togglePinnedNoteFolder(path) {
+  const isPinned = workspace.pinnedNoteFolders.includes(path);
+  if (!isPinned && workspace.pinnedNoteFolders.length >= MAX_PINNED_NOTE_FOLDERS) {
+    showToast(`You can pin up to ${MAX_PINNED_NOTE_FOLDERS} folders.`);
+    return;
+  }
+  workspace.pinnedNoteFolders = isPinned
+    ? workspace.pinnedNoteFolders.filter((item) => item !== path)
+    : [...workspace.pinnedNoteFolders, path];
+  if (!await persistWorkspace()) return;
+  if (page === "dashboard") renderDashboard();
+  else {
+    app.querySelectorAll("[data-toggle-pinned-note-folder]").forEach((button) => {
+      if (button.dataset.togglePinnedNoteFolder !== path) return;
+      const pinned = workspace.pinnedNoteFolders.includes(path);
+      const label = pinned ? "Unpin folder" : "Pin folder";
       button.classList.toggle("is-pinned", pinned);
       button.setAttribute("aria-pressed", String(pinned));
       button.setAttribute("aria-label", `${label} ${path}`);
@@ -1972,6 +2038,10 @@ async function deleteNoteFile(path) {
 }
 
 async function deleteNoteFolder(path) {
+  if (path.toLowerCase() === "archived") {
+    showToast("The Archived folder is protected and cannot be deleted.");
+    return;
+  }
   const folderName = path.split("/").pop() || path;
   const folderPrefix = `${path}/`;
   const noteCount = notesIndex.files.filter((file) => file.path.startsWith(folderPrefix)).length;
@@ -1999,10 +2069,13 @@ async function deleteNoteFolder(path) {
       currentNoteFolder = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
     }
     const pinnedNotes = workspace.pinnedNotes.filter((item) => item !== path && !item.startsWith(folderPrefix));
+    const pinnedNoteFolders = workspace.pinnedNoteFolders.filter((item) => item !== path && !item.startsWith(folderPrefix));
     resetNoteSearch();
     notesIndex = await fetchNotesIndex();
-    if (pinnedNotes.length !== workspace.pinnedNotes.length) {
+    if (pinnedNotes.length !== workspace.pinnedNotes.length
+      || pinnedNoteFolders.length !== workspace.pinnedNoteFolders.length) {
       workspace.pinnedNotes = pinnedNotes;
+      workspace.pinnedNoteFolders = pinnedNoteFolders;
       if (!await persistWorkspace()) return;
     }
     renderNotesWorkspace();
@@ -2152,7 +2225,12 @@ function pageHeading(kicker, title, description, action = "") {
 }
 
 function getDailyFeaturedQuiz() {
-  if (!quizLibrary.length) return null;
+  const activeClassIds = new Set(activeClasses().map((item) => item.id));
+  const quizzes = quizLibrary.filter((quiz) => {
+    const classId = workspace.quizClasses[quiz.id] ?? "";
+    return !classId || activeClassIds.has(classId);
+  });
+  if (!quizzes.length) return null;
   const now = new Date();
   const dayKey = `${now.getFullYear()}-${now.getMonth() + 1}-${now.getDate()}`;
   let hash = 2166136261;
@@ -2160,7 +2238,7 @@ function getDailyFeaturedQuiz() {
     hash ^= character.charCodeAt(0);
     hash = Math.imul(hash, 16777619);
   }
-  return quizLibrary[(hash >>> 0) % quizLibrary.length];
+  return quizzes[(hash >>> 0) % quizzes.length];
 }
 
 function dashboardWeekDates() {
@@ -2189,10 +2267,11 @@ function scrollDashboardWeekToToday(container) {
 function renderDashboardWeek(events) {
   const dates = dashboardWeekDates();
   const today = dateKey(new Date());
+  const classIds = new Set(activeClasses().map((item) => item.id));
   const daysMarkup = dates.map((date) => {
     const key = dateKey(date);
-    const dayEvents = events.filter((item) => item.date === key);
-    const dueAssignments = workspace.assignments.filter((item) => item.dueDate === key);
+    const dayEvents = events.filter((item) => item.date === key && classIds.has(item.classId));
+    const dueAssignments = workspace.assignments.filter((item) => item.dueDate === key && classIds.has(item.classId));
     const entries = [
       ...dayEvents.map((item) => ({
         type: "event",
@@ -2252,7 +2331,8 @@ function renderDashboardWidget(id, context) {
     return `<section class="hero-card ${widget}" data-dashboard-widget="${id}"><div class="hero-copy"><div class="eyebrow">QUIZ LAB</div><h2>Make connections.<br>Know your stuff.</h2><p>A little practice today goes a long way in the field.</p>${context.featuredAction}</div><div class="hero-art" aria-hidden="true"><i class="hero-link link-a"></i><i class="hero-link link-b"></i><i class="hero-link link-c"></i><i class="hero-link link-d"></i><i class="hero-node node-a"></i><i class="hero-node node-b"></i><i class="hero-node node-c"></i><i class="hero-node node-d"></i><span class="hero-core">RJ</span></div></section>`;
   }
   if (id === "overviewStats") {
-    return `<section class="stats-card ${widget}" data-dashboard-widget="${id}"><div class="stats-top"><span class="stats-label">Your class load</span><span class="stats-mark">⌁</span></div><div class="stats-number">${workspace.classes.length.toString().padStart(2, "0")}</div><div class="stats-detail">${workspace.classes.length === 1 ? "class in your workspace" : "classes in your workspace"}</div><div class="stats-rule"></div><div class="stats-metrics"><div class="stats-secondary"><span>Open assignments</span><strong>${context.pending.toString().padStart(2, "0")}</strong></div><div class="stats-secondary"><span>Due today</span><strong>${context.dueToday.toString().padStart(2, "0")}</strong></div><div class="stats-secondary"><span>Due this week</span><strong>${context.dueThisWeek.toString().padStart(2, "0")}</strong></div></div></section>`;
+    const classes = activeClasses();
+    return `<section class="stats-card ${widget}" data-dashboard-widget="${id}"><div class="stats-top"><span class="stats-label">Your class load</span><span class="stats-mark">⌁</span></div><div class="stats-number">${classes.length.toString().padStart(2, "0")}</div><div class="stats-detail">${classes.length === 1 ? "active class" : "active classes"}</div><div class="stats-rule"></div><div class="stats-metrics"><div class="stats-secondary"><span>Open assignments</span><strong>${context.pending.toString().padStart(2, "0")}</strong></div><div class="stats-secondary"><span>Due today</span><strong>${context.dueToday.toString().padStart(2, "0")}</strong></div><div class="stats-secondary"><span>Due this week</span><strong>${context.dueThisWeek.toString().padStart(2, "0")}</strong></div></div></section>`;
   }
   if (id === "weeklySchedule") {
     const dates = dashboardWeekDates();
@@ -2266,12 +2346,19 @@ function renderDashboardWidget(id, context) {
     return `<section class="section-card ${widget}" data-dashboard-widget="${id}"><div class="section-heading"><div><h2>Your classes</h2><p>A home for every course.</p></div><button class="text-button" type="button" data-view="classes">View all →</button></div><div class="class-list">${context.classRows || `<div class="empty-state">Add your first class to get organized.</div>`}</div></section>`;
   }
   if (id === "pinnedNotes") {
-    const rows = workspace.pinnedNotes.slice(0, 5).map((path) => {
+    const pinnedFolderPaths = [...workspace.pinnedNoteFolders]
+      .sort((a, b) => Number(b === "Archived") - Number(a === "Archived"));
+    const pinnedRows = [...pinnedFolderPaths.map((path) => {
+      const name = path.split("/").pop() || path;
+      const parent = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "All notes";
+      return `<div class="pinned-note-row"><button class="pinned-note-open" type="button" data-open-dashboard-folder="${escapeHtml(path)}"><span class="note-folder-icon" aria-hidden="true">▰</span><span class="pinned-note-copy"><strong>${escapeHtml(name)}</strong><small>${escapeHtml(parent)}</small></span><span aria-hidden="true">↗</span></button><button class="icon-button note-pin-button is-pinned" type="button" data-toggle-pinned-note-folder="${escapeHtml(path)}" aria-pressed="true" aria-label="Unpin folder ${escapeHtml(name)}" title="Unpin folder">★</button></div>`;
+    }), ...workspace.pinnedNotes.map((path) => {
       const filename = path.split("/").pop()?.replace(/\.md$/i, "") || path;
       const folder = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "All notes";
       return `<div class="pinned-note-row"><button class="pinned-note-open" type="button" data-open-dashboard-note="${escapeHtml(path)}"><span class="note-file-icon" aria-hidden="true">▤</span><span class="pinned-note-copy"><strong>${escapeHtml(filename)}</strong><small>${escapeHtml(folder)}</small></span><span aria-hidden="true">↗</span></button><button class="icon-button note-pin-button is-pinned" type="button" data-toggle-pinned-note="${escapeHtml(path)}" aria-pressed="true" aria-label="Unpin note ${escapeHtml(filename)}" title="Unpin note">★</button></div>`;
-    }).join("");
-    return `<section class="section-card ${widget}" data-dashboard-widget="${id}"><div class="section-heading"><div><h2>Pinned notes</h2><p>${workspace.pinnedNotes.length ? "Your most-used references." : "Keep important notes close."}</p></div><button class="text-button" type="button" data-view="notes">Browse notes →</button></div><div class="pinned-notes-list">${rows || `<div class="empty-state">Pin a note with the ☆ button in the Notes browser.</div>`}</div></section>`;
+    })].slice(0, 5).join("");
+    const pinnedCount = workspace.pinnedNotes.length + workspace.pinnedNoteFolders.length;
+    return `<section class="section-card ${widget}" data-dashboard-widget="${id}"><div class="section-heading"><div><h2>Pinned notes & folders</h2><p>${pinnedCount ? "Your most-used references." : "Keep important references close."}</p></div><button class="text-button" type="button" data-view="notes">Browse notes →</button></div><div class="pinned-notes-list">${pinnedRows || `<div class="empty-state">Pin a note or folder with the ☆ button in Notes.</div>`}</div></section>`;
   }
   if (id === "quickActions") {
     return `<section class="section-card ${widget}" data-dashboard-widget="${id}"><div class="section-heading"><div><h2>Quick actions</h2><p>Jump back into your study tools.</p></div></div><div class="dashboard-quick-actions"><button type="button" data-view="quizzes"><span>⌁</span><strong>Quiz lab</strong><small>Practice or build a quiz</small></button><button type="button" data-view="notes"><span>▤</span><strong>Notes</strong><small>Review your study notes</small></button><button type="button" data-view="calendar"><span>▦</span><strong>Calendar</strong><small>See your schedule</small></button><button type="button" data-view="assignments"><span>◷</span><strong>Assignments</strong><small>Track what’s due</small></button></div></section>`;
@@ -2280,7 +2367,9 @@ function renderDashboardWidget(id, context) {
 }
 
 function renderDashboard() {
-  const openAssignments = workspace.assignments.filter((item) => !item.done);
+  const classes = activeClasses();
+  const classIds = new Set(classes.map((item) => item.id));
+  const openAssignments = workspace.assignments.filter((item) => !item.done && classIds.has(item.classId));
   const week = dashboardWeekDates();
   const today = dateKey(new Date());
   const weekStart = dateKey(week[0]);
@@ -2291,10 +2380,10 @@ function renderDashboard() {
   const featuredAction = featuredQuiz
     ? `<button class="button button-primary button-small" data-start-quiz="${escapeHtml(featuredQuiz.id)}">Practice today's quiz <span>↗</span></button>`
     : `<button class="button button-primary button-small" data-view="quizzes">Browse quizzes <span>↗</span></button>`;
-  const classRows = workspace.classes.slice(0, 4).map((item, index) => `
+  const classRows = classes.slice(0, 4).map((item, index) => `
     <div class="class-row"><span class="class-swatch" style="--course-color:${classColor(item, index)}"></span><div class="class-row-copy"><strong>${escapeHtml(item.name)}</strong><span>${escapeHtml(item.instructor || item.details || "Class workspace")}</span></div><span class="class-count">${workspace.assignments.filter((a) => a.classId === item.id && !a.done).length} OPEN</span></div>
   `).join("");
-  const assignmentRows = sortedAssignments().slice(0, 5).map((item) => {
+  const assignmentRows = sortedAssignments().filter((item) => classIds.has(item.classId)).slice(0, 5).map((item) => {
     const dateClass = item.dueDate && new Date(`${item.dueDate}T00:00:00`) - new Date(new Date().toDateString()) <= 2 * 86400000 ? "soon" : "";
     return `<div class="assignment-row"><button class="check-button ${item.done ? "done" : ""}" data-toggle-assignment="${escapeHtml(item.id)}" aria-label="${item.done ? "Mark incomplete" : "Mark complete"}">${item.done ? "✓" : ""}</button><div class="assignment-info"><div class="assignment-title ${item.done ? "done-text" : ""}">${escapeHtml(item.title)}</div><div class="assignment-meta">${escapeHtml(className(item.classId))}</div></div><span class="due-pill ${dateClass}">${escapeHtml(formatDueDate(item.dueDate))}</span></div>`;
   }).join("");
@@ -2350,16 +2439,34 @@ async function moveDashboardWidget(widgetId, direction) {
 }
 
 function renderClasses() {
-  const cards = workspace.classes.map((item, index) => {
+  const archived = classArchiveView === "archived";
+  const items = archived ? archivedClasses() : activeClasses();
+  const cards = items.map((item, index) => {
     const open = workspace.assignments.filter((a) => a.classId === item.id && !a.done).length;
-    return `<article class="course-card"><div class="course-accent" style="--course-color:${classColor(item, index)}"></div><div class="course-card-body"><div class="course-card-top"><div><h3>${escapeHtml(item.name)}</h3><p>${escapeHtml(item.instructor || "Instructor not added")}</p></div><div class="row-actions"><button class="icon-button" data-edit-class="${escapeHtml(item.id)}" aria-label="Edit ${escapeHtml(item.name)}">✎</button><button class="icon-button" data-delete-class="${escapeHtml(item.id)}" aria-label="Delete ${escapeHtml(item.name)}">×</button></div></div><div class="course-card-bottom"><span>${escapeHtml(item.details || "No room or notes yet")}</span><span>${open} OPEN</span></div></div></article>`;
+    const assignments = workspace.assignments.filter((assignment) => assignment.classId === item.id).length;
+    const quizzes = workspace.quizzes.filter((quiz) => workspace.quizClasses[quiz.id] === item.id).length;
+    const primaryAction = archived
+      ? `<button class="button button-quiet button-small" type="button" data-unarchive-class="${escapeHtml(item.id)}">Restore class</button>`
+      : `<button class="button button-quiet button-small" type="button" data-archive-class="${escapeHtml(item.id)}">Archive</button>`;
+    const status = archived ? `<span class="course-archive-status">ARCHIVED</span>` : "";
+    const summary = archived
+      ? `${assignments} assignments · ${quizzes} quizzes retained`
+      : `${open} OPEN · ${quizzes} QUIZZES`;
+    return `<article class="course-card"><div class="course-accent" style="--course-color:${classColor(item, index)}"></div><div class="course-card-body"><div class="course-card-top"><div>${status}<h3>${escapeHtml(item.name)}</h3><p>${escapeHtml(item.instructor || "Instructor not added")}</p></div><div class="row-actions">${primaryAction}${archived ? "" : `<button class="icon-button" data-edit-class="${escapeHtml(item.id)}" aria-label="Edit ${escapeHtml(item.name)}">✎</button>`}<button class="icon-button" data-delete-class="${escapeHtml(item.id)}" aria-label="Delete ${escapeHtml(item.name)}">×</button></div></div><div class="course-card-bottom"><span>${escapeHtml(item.details || (archived ? "Course materials are preserved in Archived notes." : "No room or notes yet"))}</span><span>${summary}</span></div></div></article>`;
   }).join("");
-  app.innerHTML = `${pageHeading("YOUR COURSE LIST", "My classes.", "A tidy place for the courses you’re taking.", `<button class="button button-primary" data-add-class>＋ Add a class</button>`)}
-    <div class="course-grid">${cards || `<div class="section-card empty-state">No classes here yet. Add a class to start organizing your semester.</div>`}</div>`;
+  const action = archived ? "" : `<button class="button button-primary" data-add-class>＋ Add a class</button>`;
+  const emptyMessage = archived
+    ? "No archived classes. Archive a class when you finish the semester."
+    : "No classes here yet. Add a class to start organizing your semester.";
+  app.innerHTML = `${pageHeading("YOUR COURSE LIST", "My classes.", "A tidy place for the courses you’re taking.", action)}
+    <div class="course-archive-switch" role="group" aria-label="Class archive view"><button class="button button-small ${archived ? "button-quiet" : "button-primary"}" type="button" data-class-archive-view="active" aria-pressed="${!archived}">Active (${activeClasses().length})</button><button class="button button-small ${archived ? "button-primary" : "button-quiet"}" type="button" data-class-archive-view="archived" aria-pressed="${archived}">Archived (${archivedClasses().length})</button></div>
+    <div class="course-grid">${cards || `<div class="section-card empty-state">${emptyMessage}</div>`}</div>`;
 }
 
 function renderAssignments() {
-  const assignments = sortedAssignments();
+  const classes = activeClasses();
+  const classIds = new Set(classes.map((item) => item.id));
+  const assignments = sortedAssignments().filter((item) => classIds.has(item.classId));
   const renderAssignmentRow = (item) => {
     let link = null;
     if (item.link) {
@@ -2384,7 +2491,7 @@ function renderAssignments() {
       </div>
     </div>`;
   };
-  const groups = workspace.classes.flatMap((item, index) => {
+  const groups = classes.flatMap((item, index) => {
     const classAssignments = assignments.filter((assignment) => assignment.classId === item.id);
     if (!classAssignments.length) return [];
     const rows = classAssignments.map(renderAssignmentRow).join("");
@@ -2405,8 +2512,8 @@ function renderAssignments() {
       <div class="assignment-class-rows">${ungroupedAssignments.map(renderAssignmentRow).join("")}</div>
     </section>`);
   }
-  const action = workspace.classes.length ? `<button class="button button-primary" data-add-assignment>＋ Add an assignment</button>` : "";
-  const emptyMessage = workspace.classes.length
+  const action = classes.length ? `<button class="button button-primary" data-add-assignment>＋ Add an assignment</button>` : "";
+  const emptyMessage = classes.length
     ? "No assignments yet. Add one to organize it under a class."
     : "No assignments yet. Add a class first, then add your upcoming work here.";
   app.innerHTML = `${pageHeading("THE LITTLE THINGS ADD UP", "Assignments.", "Keep due dates in sight and check things off as you go.", action)}
@@ -2477,16 +2584,24 @@ async function clearPausedQuizProgress(quizId) {
 }
 
 function renderQuizzes() {
+  const classes = quizArchiveView === "archived" ? archivedClasses() : activeClasses();
+  const classIds = new Set(classes.map((item) => item.id));
+  const visibleQuizzes = quizLibrary.filter((quiz) => {
+    const assignedClass = workspace.classes.find((item) => item.id === workspace.quizClasses[quiz.id]);
+    return assignedClass
+      ? classIds.has(assignedClass.id)
+      : quizArchiveView === "active";
+  });
   if (quizClassFilter !== "all" && quizClassFilter !== "unassigned"
-    && !workspace.classes.some((item) => item.id === quizClassFilter)) {
+    && !classes.some((item) => item.id === quizClassFilter)) {
     quizClassFilter = "all";
   }
   const filterOptions = [
     `<option value="all" ${quizClassFilter === "all" ? "selected" : ""}>All classes</option>`,
-    `<option value="unassigned" ${quizClassFilter === "unassigned" ? "selected" : ""}>Unassigned</option>`,
-    ...workspace.classes.map((item) => `<option value="${escapeHtml(item.id)}" ${quizClassFilter === item.id ? "selected" : ""}>${escapeHtml(item.name)}</option>`)
+    ...(quizArchiveView === "active" ? [`<option value="unassigned" ${quizClassFilter === "unassigned" ? "selected" : ""}>Unassigned</option>`] : []),
+    ...classes.map((item) => `<option value="${escapeHtml(item.id)}" ${quizClassFilter === item.id ? "selected" : ""}>${escapeHtml(item.name)}</option>`)
   ].join("");
-  const filteredQuizzes = quizLibrary.filter((quiz) => {
+  const filteredQuizzes = visibleQuizzes.filter((quiz) => {
     const assignedClass = workspace.quizClasses[quiz.id] ?? "";
     if (quizClassFilter === "all") return true;
     if (quizClassFilter === "unassigned") return !assignedClass;
@@ -2503,7 +2618,9 @@ function renderQuizzes() {
       : bestResult
         ? { label: "Complete", className: "is-complete" }
         : { label: "Not started", className: "is-not-started" };
-    const classOptions = workspace.classes.map((item) => `<option value="${escapeHtml(item.id)}" ${assignedClass === item.id ? "selected" : ""}>${escapeHtml(item.name)}</option>`).join("");
+    const classOptions = workspace.classes
+      .filter((item) => !item.archived || quizArchiveView === "archived")
+      .map((item) => `<option value="${escapeHtml(item.id)}" ${assignedClass === item.id ? "selected" : ""}>${escapeHtml(item.name)}</option>`).join("");
     const cardClass = quizClass ? " has-class-color" : "";
     const cardStyle = quizClass ? ` style="--course-color:${classColor(quizClass)}"` : "";
     const bestResultPercent = bestResult ? quizScorePercent(bestResult) : null;
@@ -2516,11 +2633,13 @@ function renderQuizzes() {
     return `<article class="quiz-card${cardClass}"${cardStyle}><div class="quiz-card-labels"><div class="quiz-tag">${escapeHtml(badgeLabel)}</div><span class="quiz-status ${quizStatus.className}">${quizStatus.label}</span></div><h3>${escapeHtml(quiz.title)}</h3><p>${escapeHtml(quiz.description || "A quick practice session to help it stick.")}</p><div class="quiz-meta"><span>${quiz.questions.length} QUESTIONS</span><span>·</span><span>SELF-PACED</span></div><div class="quiz-assignment"><label>Class<select data-quiz-class="${escapeHtml(quiz.id)}"><option value="">Unassigned</option>${classOptions}</select></label></div><div class="quiz-card-actions">${practiceActions}<button class="button button-quiet button-small" data-edit-quiz="${escapeHtml(quiz.id)}">Edit</button></div><div class="quiz-card-secondary-actions"><button class="button button-quiet button-small" data-export-quiz="${escapeHtml(quiz.id)}">↓ Export .quiz</button>${bestResultButton}<button class="button button-danger button-small" data-delete-quiz="${escapeHtml(quiz.id)}" aria-label="Delete ${escapeHtml(quiz.title)}">Delete</button></div>${quiz.answerKeyNote ? `<div class="quiz-warning">${escapeHtml(quiz.answerKeyNote)}</div>` : ""}</article>`;
   };
   const cards = filteredQuizzes.map(renderQuizCard).join("");
-  const emptyMessage = quizLibrary.length
+  const emptyMessage = visibleQuizzes.length
     ? "No quizzes match this class category."
-    : "No quizzes available. Import a .quiz or .json file below.";
+    : quizArchiveView === "archived"
+      ? "No quizzes are assigned to archived classes."
+      : "No quizzes available. Import a .quiz or .json file below.";
   const quizGroups = quizClassFilter === "all"
-    ? workspace.classes.map((item) => ({
+    ? classes.map((item) => ({
       key: `class-${item.id}`,
       name: item.name,
       classItem: item,
@@ -2555,17 +2674,22 @@ function renderQuizzes() {
   const quizContent = quizClassFilter === "all"
     ? `<div class="quiz-class-groups">${groupedCards || emptyState}</div>`
     : `<div class="quiz-grid">${cards || emptyState}</div>`;
-  const filteredClass = workspace.classes.find((item) => item.id === quizClassFilter);
+  const filteredClass = classes.find((item) => item.id === quizClassFilter);
   const filteredClassQuizzes = filteredClass
     ? quizLibrary.filter((quiz) => workspace.quizClasses[quiz.id] === filteredClass.id)
     : [];
   const bulkDeleteButton = filteredClass && filteredClassQuizzes.length
     ? `<button class="button button-danger button-small" type="button" data-delete-class-quizzes="${escapeHtml(filteredClass.id)}">Delete all ${filteredClassQuizzes.length} ${filteredClassQuizzes.length === 1 ? "quiz" : "quizzes"} for ${escapeHtml(filteredClass.name)}</button>`
     : "";
-  const actions = `<div class="quiz-page-actions"><button class="button button-primary" type="button" data-create-manual-quiz>＋ Create quiz</button><button class="button button-quiet" type="button" data-open-quiz-import>Import quiz <span>↗</span></button><button class="button button-quiet" type="button" data-quiz-help>How to create & add a quiz</button></div>`;
+  const actions = quizArchiveView === "active"
+    ? `<div class="quiz-page-actions"><button class="button button-primary" type="button" data-create-manual-quiz>＋ Create quiz</button><button class="button button-quiet" type="button" data-open-quiz-import>Import quiz <span>↗</span></button><button class="button button-quiet" type="button" data-quiz-help>How to create & add a quiz</button></div>`
+    : "";
+  const archiveButton = quizArchiveView === "active"
+    ? `<button class="button button-quiet button-small" type="button" data-toggle-quiz-archive>Show archived quizzes</button>`
+    : `<button class="button button-quiet button-small" type="button" data-toggle-quiz-archive>Show active quizzes</button>`;
   app.innerHTML = `${pageHeading("PRACTICE MAKES IT STICK", "Quiz lab.", "Low-pressure practice to help the ideas click.", actions)}
     ${renderQuizDrafts()}
-    <div class="quiz-filter-bar"><label>Class category<select id="quiz-class-filter">${filterOptions}</select></label>${bulkDeleteButton}</div>
+    <div class="quiz-filter-bar"><label>Class category<select id="quiz-class-filter">${filterOptions}</select></label>${bulkDeleteButton}${archiveButton}</div>
     ${quizContent}`;
 }
 
@@ -2888,7 +3012,7 @@ async function deleteQuizDraft(draftId) {
 function openQuizImportDialog() {
   const form = document.querySelector("#quiz-import-form");
   form.reset();
-  form.elements.classId.innerHTML = `<option value="">Unassigned</option>${workspace.classes.map((item) => `<option value="${escapeHtml(item.id)}">${escapeHtml(item.name)}</option>`).join("")}`;
+  form.elements.classId.innerHTML = `<option value="">Unassigned</option>${activeClasses().map((item) => `<option value="${escapeHtml(item.id)}">${escapeHtml(item.name)}</option>`).join("")}`;
   document.querySelector("#quiz-file-name").textContent = "No quiz file selected";
   document.querySelector("#quiz-import-confirm").disabled = true;
   document.querySelector("#quiz-import-dialog").showModal();
@@ -2944,6 +3068,33 @@ async function deleteQuizzes(quizIds, confirmation, title = "Delete quizzes?") {
   quizLibrary = workspace.quizzes.filter(validateQuiz);
   renderQuizzes();
   showToast(`${ids.size} ${ids.size === 1 ? "quiz" : "quizzes"} deleted.`);
+}
+
+async function setClassArchived(classId, archived) {
+  const item = workspace.classes.find((entry) => entry.id === classId);
+  if (!item) return;
+  const action = archived ? "Archive" : "Restore";
+  const message = archived
+    ? `Archive "${item.name}"? Its notes will move to the pinned Archived folder. Assignments, calendar events, and quizzes will be kept with the class.`
+    : `Restore "${item.name}"? Its notes will move back to the class folder, and its related items will return to active views.`;
+  if (!await confirmAction(`${action} class?`, message, action)) return;
+  try {
+    const response = await fetch("/api/classes/archive", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ classId, archived })
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || `${action} class failed with status ${response.status}.`);
+    workspace = await readServerWorkspace();
+    quizLibrary = workspace.quizzes.filter(validateQuiz);
+    if (!archived) classArchiveView = "active";
+    render();
+    showToast(archived ? "Class archived with its related items." : "Class restored.");
+  } catch (error) {
+    console.error(`Could not ${archived ? "archive" : "restore"} class.`, error);
+    showToast(error.message);
+  }
 }
 
 function applyTheme(themeId) {
@@ -4341,7 +4492,8 @@ function openClassDialog(item) {
 }
 
 function openAssignmentDialog(assignment = null) {
-  if (!workspace.classes.length) {
+  const classes = activeClasses();
+  if (!classes.length) {
     showToast("Add a class before creating an assignment.");
     return;
   }
@@ -4349,8 +4501,8 @@ function openAssignmentDialog(assignment = null) {
   form.reset();
   form.elements.id.value = assignment?.id ?? "";
   form.elements.title.value = assignment?.title ?? "";
-  form.elements.classId.innerHTML = workspace.classes.map((item) => `<option value="${escapeHtml(item.id)}">${escapeHtml(item.name)}</option>`).join("");
-  form.elements.classId.value = assignment?.classId ?? workspace.classes[0].id;
+  form.elements.classId.innerHTML = classes.map((item) => `<option value="${escapeHtml(item.id)}">${escapeHtml(item.name)}</option>`).join("");
+  form.elements.classId.value = assignment?.classId ?? classes[0].id;
   form.elements.dueDate.value = assignment?.dueDate ?? "";
   form.elements.notes.value = assignment?.notes ?? "";
   form.elements.link.value = assignment?.link ?? "";
@@ -4361,7 +4513,8 @@ function openAssignmentDialog(assignment = null) {
 }
 
 function openCalendarEventDialog(eventItem = null, selectedDate = dateKey(calendarDate)) {
-  if (!workspace.classes.length) {
+  const classes = activeClasses();
+  if (!classes.length) {
     showToast("Add a class before creating a calendar event.");
     return;
   }
@@ -4369,7 +4522,7 @@ function openCalendarEventDialog(eventItem = null, selectedDate = dateKey(calend
   form.reset();
   form.elements.id.value = eventItem?.eventId ?? "";
   form.elements.title.value = eventItem?.title ?? "";
-  form.elements.classId.innerHTML = workspace.classes.map((item, index) =>
+  form.elements.classId.innerHTML = classes.map((item, index) =>
     `<option value="${escapeHtml(item.id)}" ${eventItem?.classId === item.id ? "selected" : ""}>${escapeHtml(item.name)}</option>`
   ).join("");
   form.elements.type.value = eventItem?.type ?? "lecture";
@@ -4930,8 +5083,18 @@ document.addEventListener("click", async (event) => {
     await togglePinnedNote(target.dataset.togglePinnedNote);
     return;
   }
+  if (target.dataset.togglePinnedNoteFolder !== undefined) {
+    await togglePinnedNoteFolder(target.dataset.togglePinnedNoteFolder);
+    return;
+  }
   if (target.dataset.openDashboardNote) {
     await setPage("notes", target.dataset.openDashboardNote);
+    return;
+  }
+  if (target.dataset.openDashboardFolder) {
+    currentNoteFolder = target.dataset.openDashboardFolder;
+    noteBrowserVisible = true;
+    await setPage("notes");
     return;
   }
   if (target.hasAttribute("data-toggle-note-browser")) {
@@ -5007,6 +5170,25 @@ document.addEventListener("click", async (event) => {
     setPage(target.dataset.view);
   }
   if (target.hasAttribute("data-add-class")) openClassDialog();
+  if (target.dataset.classArchiveView) {
+    classArchiveView = target.dataset.classArchiveView;
+    renderClasses();
+    return;
+  }
+  if (target.dataset.archiveClass) {
+    await setClassArchived(target.dataset.archiveClass, true);
+    return;
+  }
+  if (target.dataset.unarchiveClass) {
+    await setClassArchived(target.dataset.unarchiveClass, false);
+    return;
+  }
+  if (target.hasAttribute("data-toggle-quiz-archive")) {
+    quizArchiveView = quizArchiveView === "active" ? "archived" : "active";
+    quizClassFilter = "all";
+    renderQuizzes();
+    return;
+  }
   if (target.hasAttribute("data-quiz-help")) {
     document.querySelector("#quiz-help-dialog").showModal();
   }
@@ -5077,7 +5259,7 @@ document.addEventListener("click", async (event) => {
       .map((quiz) => quiz.id);
     const quizCount = classQuizIds.length;
     const quizLabel = `${quizCount} assigned ${quizCount === 1 ? "quiz" : "quizzes"}`;
-    if (!await confirmAction("Delete class?", `Delete "${item.name}" and its assignments, calendar events, and ${quizLabel}? This cannot be undone.`, "Delete class")) return;
+    if (!await confirmAction("Delete class?", `Delete "${item.name}" and its assignments, calendar events, and ${quizLabel}? Its notes will be moved to Archived. This cannot be undone.`, "Delete class")) return;
     const quizIds = new Set(classQuizIds);
     workspace.classes = workspace.classes.filter((existing) => existing.id !== item.id);
     workspace.assignments = workspace.assignments.filter((assignment) => assignment.classId !== item.id);
@@ -5089,11 +5271,26 @@ document.addEventListener("click", async (event) => {
         delete workspace.pausedQuizRuns[quizId];
       }
     }
+    const sourceNotesFolder = item.archived
+      ? `Archived/${classNotesFolderName(item.name)}`
+      : item.notesFolder ?? classNotesFolderName(item.name);
+    if (sourceNotesFolder !== "Archived") {
+      const archiveNotesFolder = `Archived/${classNotesFolderName(item.name)}`;
+      const movePinnedPath = (path) => (
+        path === sourceNotesFolder
+          ? archiveNotesFolder
+          : path.startsWith(`${sourceNotesFolder}/`)
+            ? `${archiveNotesFolder}${path.slice(sourceNotesFolder.length)}`
+            : path
+      );
+      workspace.pinnedNotes = workspace.pinnedNotes.map(movePinnedPath);
+      workspace.pinnedNoteFolders = workspace.pinnedNoteFolders.map(movePinnedPath);
+    }
     if (quizClassFilter === item.id) quizClassFilter = "all";
     if (!await persistWorkspace()) return;
     quizLibrary = workspace.quizzes.filter(validateQuiz);
     render();
-    showToast("Class and its related items removed.");
+    showToast("Class and its related items removed. Its notes were moved to Archived.");
     return;
   }
   if (target.dataset.deleteQuiz) {
@@ -5378,7 +5575,10 @@ document.querySelector("#class-form").addEventListener("submit", async (event) =
     name: form.elements.name.value.trim(),
     color: form.elements.color.value,
     instructor: form.elements.instructor.value.trim(),
-    details: form.elements.details.value.trim()
+    details: form.elements.details.value.trim(),
+    archived: workspace.classes.find((existing) => existing.id === id)?.archived ?? false,
+    notesFolder: workspace.classes.find((existing) => existing.id === id)?.notesFolder
+      ?? classNotesFolderName(form.elements.name.value.trim())
   };
   if (!item.name) return;
   const duplicateClass = workspace.classes.find((existing) => (
