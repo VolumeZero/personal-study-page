@@ -22,6 +22,7 @@ import zipfile
 from contextlib import closing
 from email import policy as email_policy
 from email.parser import BytesParser
+from html import unescape
 from http.cookies import SimpleCookie
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -91,7 +92,7 @@ NOTE_IMAGE_EXTENSIONS = {
     extension: content_type
     for content_type, (extension, _) in NOTE_IMAGE_TYPES.items()
 }
-NOTE_IMAGE_NAME = re.compile(r"^[a-f0-9]{32}\.(?:png|jpg|gif|webp)$")
+NOTE_IMAGE_NAME = re.compile(r"^[a-f0-9]{32}\.(?:png|jpg|jpeg|gif|webp|bmp)$")
 QUIZ_ASSET_PATH = (DATABASE_PATH.parent / "quizzes").resolve()
 CLASS_COLORS = ("#85e0c1", "#a7c8ff", "#f1c987", "#ff9a94", "#c0a2f5", "#9ed5db")
 EVENT_TYPES = {"lecture", "lab", "exam", "other"}
@@ -668,6 +669,7 @@ def move_note(source_path, destination_folder):
         raise FileExistsError("A note with that name already exists in the destination folder.")
 
     content = source.read_text(encoding="utf-8")
+    content = normalize_note_image_markup(content)
     content = rewrite_note_image_paths(content, source_path, destination_path)
 
     source_images = note_image_directory(source_path)
@@ -725,6 +727,32 @@ def rewrite_note_image_paths(content, source_path, destination_path):
         return urlunsplit(("", "", parts.path, urlencode(query, doseq=True), ""))
 
     return re.sub(r"/api/notes/images\?[^\s)>]+", update_note_image_path, content)
+
+
+def normalize_note_image_markup(content):
+    def normalize_image_tag(match):
+        quote = match.group(1)
+        src = unescape(match.group(2))
+        src = src.replace("&amp%3B", "&").replace("%22", "").replace("%26", "&")
+        parts = urlsplit(src)
+        if parts.path != "/api/notes/images":
+            return match.group(0)
+        query = parse_qs(parts.query, keep_blank_values=True)
+        relative_path = query.get("path", [""])[0]
+        image_name = query.get("name", [""])[0]
+        if not relative_path or not NOTE_IMAGE_NAME.fullmatch(image_name):
+            return match.group(0)
+        normalized_src = f"/api/notes/images?{urlencode({'path': relative_path, 'name': image_name})}"
+        escaped_src = normalized_src.replace("&", "&amp;").replace('"', "&quot;")
+        return match.group(0).replace(match.group(2), escaped_src)
+
+    content = re.sub(
+        r"<img\b[^>]*\bsrc\s*=\s*(?P<quote>[\"'])(?P<src>[^\"']*)(?P=quote)[^>]*>",
+        normalize_image_tag,
+        content,
+        flags=re.IGNORECASE,
+    )
+    return content
 
 
 def move_notes_folder(source_path, destination_folder, destination_name=None):
@@ -788,7 +816,9 @@ def move_notes_folder(source_path, destination_folder, destination_name=None):
     }
     rewritten_contents = {
         old_note_path: rewrite_note_image_paths(
-            original_contents[old_note_path], old_note_path, new_note_path
+            normalize_note_image_markup(original_contents[old_note_path]),
+            old_note_path,
+            new_note_path,
         )
         for _, old_note_path, new_note_path, _, _ in note_moves
     }
@@ -3367,7 +3397,13 @@ class FieldnotesHandler(SimpleHTTPRequestHandler):
                 {"username": account["username"] if account is not None else ""},
             )
             return
-        if path.startswith("/api/") and not path.startswith("/api/auth/") and not self.require_authentication():
+        public_image_paths = {"/api/notes/images", "/api/quizzes/images"}
+        if (
+            path.startswith("/api/")
+            and path not in public_image_paths
+            and not path.startswith("/api/auth/")
+            and not self.require_authentication()
+        ):
             return
         if path in {
             "/api/documents",
@@ -3521,7 +3557,8 @@ class FieldnotesHandler(SimpleHTTPRequestHandler):
                 if note.suffix.lower() != ".md" or not note.is_file():
                     self.send_json(404, {"error": "Markdown note not found."})
                     return
-                self.send_json(200, {"path": relative_path, "content": note.read_text(encoding="utf-8")})
+                content = normalize_note_image_markup(note.read_text(encoding="utf-8"))
+                self.send_json(200, {"path": relative_path, "content": content})
             except ValueError as error:
                 self.send_json(400, {"error": str(error)})
             except (OSError, UnicodeDecodeError):
@@ -4182,6 +4219,7 @@ class FieldnotesHandler(SimpleHTTPRequestHandler):
             content = data.get("content", "")
             if not isinstance(content, str):
                 raise ValueError("Note content must be a string.")
+            content = normalize_note_image_markup(content)
             if not target.parent.is_dir():
                 self.send_json(404, {"error": "The selected notes folder does not exist."})
                 return
@@ -4300,6 +4338,7 @@ class FieldnotesHandler(SimpleHTTPRequestHandler):
             if note.suffix.lower() != ".md" or not note.is_file():
                 self.send_json(404, {"error": "Markdown note not found."})
                 return
+            content = normalize_note_image_markup(content)
             note.write_text(content, encoding="utf-8", newline="\n")
             self.send_json(200, {"path": relative_path})
         except ValueError as error:
