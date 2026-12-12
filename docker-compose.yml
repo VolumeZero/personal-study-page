@@ -5,7 +5,7 @@ services:
     ports:
       - "8080:8000"
     volumes:
-      - ./data:/data
-      - ${NOTES_DIR:-./notes}:/notes
-      - ${DOCUMENTS_DIR:-./documents}:/documents
+      - "${DATA_DIR:-./data}:/data"
+      - "${NOTES_DIR:-./notes}:/notes"
+      - "${DOCUMENTS_DIR:-./documents}:/documents"
     restart: unless-stopped

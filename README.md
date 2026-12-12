@@ -27,25 +27,19 @@ is recreated.
 
 ## Data and backups
 
-By default, Docker Compose stores files in these folders beside the Compose
+By default, Docker Compose stores files in folders beside the Compose
 configuration:
 
-| Host folder | Contents |
-| --- | --- |
-| `data/` | SQLite workspace database and quiz images |
-| `notes/` | Markdown notes |
-| `documents/` | Uploaded documents |
+| Host folder | Container folder | Contents |
+| --- | --- | --- |
+| `data/` | `/data` | SQLite workspace database and quiz images |
+| `notes/` | `/notes` | Markdown notes |
+| `documents/` | `/documents` | Uploaded documents |
 
-Back up these folders to preserve your workspace. To use different locations
-for notes or documents, set `NOTES_DIR` or `DOCUMENTS_DIR` in `.env`. For
-example:
-
-```env
-NOTES_DIR=/mnt/nas/study-notes
-DOCUMENTS_DIR=/mnt/nas/study-documents
-```
-
-Create the folders first and ensure Docker can write to them.
+To use other host locations, set `DATA_DIR`, `NOTES_DIR`, or `DOCUMENTS_DIR`
+before starting Compose. Docker Compose also accepts these values from a
+`.env` file in the project directory. Back up these folders to preserve your
+workspace.
 
 ## Features
 
