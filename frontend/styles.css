@@ -479,16 +479,25 @@ h1 { margin-bottom: 8px; font-size: clamp(29px, 3.2vw, 39px); line-height: 1.2; 
 .class-row-copy strong { display: block; overflow: hidden; margin-bottom: 4px; font-size: 12px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
 .class-row-copy span { color: var(--muted); font-size: 10px; }
 .class-count { color: var(--faint); font: 10px var(--mono); }
-.course-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 14px; }
-.course-archive-switch { display: flex; flex-wrap: wrap; gap: 7px; margin-bottom: 14px; }
+.course-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 16px; }
+.course-archive-switch { display: inline-flex; flex-wrap: wrap; gap: 3px; margin-bottom: 16px; padding: 4px; border: 1px solid var(--line); border-radius: 9px; background: color-mix(in srgb, var(--base-deep) 45%, var(--panel)); }
+.course-archive-switch .button { min-height: 34px; border: 0; border-radius: 6px; }
+.course-archive-switch .button-primary { box-shadow: 0 1px 8px color-mix(in srgb, var(--mint) 12%, transparent); }
 .course-archive-status { display: block; margin-bottom: 6px; color: var(--mint); font: 9px var(--mono); letter-spacing: .08em; }
-.course-card { overflow: hidden; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
-.course-accent { height: 4px; background: var(--course-color, var(--mint)); }
-.course-card-body { padding: 17px; }
+.course-card { min-height: 190px; overflow: hidden; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); transition: transform .16s ease, border-color .16s ease, box-shadow .16s ease; }
+.course-card:hover { transform: translateY(-2px); border-color: color-mix(in srgb, var(--course-color, var(--mint)) 38%, var(--line)); box-shadow: 0 10px 24px #0002; }
+.course-accent { height: 5px; background: var(--course-color, var(--mint)); }
+.course-card-body { display: flex; min-height: 185px; flex-direction: column; padding: 18px; }
 .course-card-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
-.course-card h3 { margin: 0 0 7px; font-size: 16px; }
+.course-card-heading { min-width: 0; }
+.course-card h3 { margin: 0 0 5px; font-size: 19px; line-height: 1.15; }
 .course-card p { margin: 0; color: var(--muted); font-size: 11px; }
-.course-card-bottom { display: flex; justify-content: space-between; align-items: center; margin-top: 24px; padding-top: 12px; border-top: 1px solid #293548; color: var(--muted); font-size: 10px; }
+.course-card-details { min-height: 38px; margin-top: 18px; color: #aab6c4; font-size: 10px; line-height: 1.5; }
+.course-card-meta { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: auto; padding-top: 12px; border-top: 1px solid var(--line); }
+.course-card-meta div { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; min-width: 0; }
+.course-card-meta div + div { padding-left: 8px; border-left: 1px solid var(--line); }
+.course-card-meta span { color: var(--muted); font-size: 9px; }
+.course-card-meta strong { color: var(--ink); font: 600 15px var(--mono); }
 .course-archive-button svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linejoin: round; }
 .course-restore-button svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .icon-button { display: inline-grid; place-items: center; width: 30px; height: 30px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--muted); cursor: pointer; font-size: 18px; }

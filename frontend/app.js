@@ -1406,7 +1406,8 @@ async function refreshNotesBrowser(showSuccess = false) {
       if (list) list.innerHTML = renderNoteList();
       const itemCount = notesIndex.folders.filter((folder) => {
         const parent = folder.includes("/") ? folder.slice(0, folder.lastIndexOf("/")) : "";
-        return parent === currentNoteFolder;
+        return parent === currentNoteFolder
+          && (folder.toLowerCase() !== "archived" || archivedFolderHasContents());
       }).length + notesIndex.files.filter((file) => {
         const parent = file.path.includes("/") ? file.path.slice(0, file.path.lastIndexOf("/")) : "";
         return parent === currentNoteFolder;
@@ -1487,7 +1488,8 @@ function renderNotesWorkspace() {
   const normalNoteRows = renderNoteList();
   const noteItemCount = notesIndex.folders.filter((folder) => {
     const parent = folder.includes("/") ? folder.slice(0, folder.lastIndexOf("/")) : "";
-    return parent === currentNoteFolder;
+    return parent === currentNoteFolder
+      && (folder.toLowerCase() !== "archived" || archivedFolderHasContents());
   }).length + notesIndex.files.filter((file) => {
     const parent = file.path.includes("/") ? file.path.slice(0, file.path.lastIndexOf("/")) : "";
     return parent === currentNoteFolder;
@@ -1673,6 +1675,11 @@ function updateNoteToolbar() {
   });
 }
 
+function archivedFolderHasContents() {
+  return notesIndex.folders.some((folder) => folder.startsWith("Archived/"))
+    || notesIndex.files.some((file) => file.path.startsWith("Archived/"));
+}
+
 function renderNoteList() {
   if (noteSearchQuery.trim()) {
     if (noteSearchLoading) return `<p class="note-list-empty">Searching notes…</p>`;
@@ -1692,7 +1699,8 @@ function renderNoteList() {
 
   const childFolders = notesIndex.folders.filter((folder) => {
     const parent = folder.includes("/") ? folder.slice(0, folder.lastIndexOf("/")) : "";
-    return parent === currentNoteFolder;
+    return parent === currentNoteFolder
+      && (folder.toLowerCase() !== "archived" || archivedFolderHasContents());
   }).sort((a, b) => Number(b === "Archived") - Number(a === "Archived"));
   const noteFiles = notesIndex.files.filter((file) => {
     const parent = file.path.includes("/") ? file.path.slice(0, file.path.lastIndexOf("/")) : "";
@@ -2452,7 +2460,15 @@ function renderClasses() {
     const summary = archived
       ? `${assignments} assignments · ${quizzes} quizzes retained`
       : `${open} OPEN · ${quizzes} QUIZZES`;
-    return `<article class="course-card"><div class="course-accent" style="--course-color:${classColor(item, index)}"></div><div class="course-card-body"><div class="course-card-top"><div>${status}<h3>${escapeHtml(item.name)}</h3><p>${escapeHtml(item.instructor || "Instructor not added")}</p></div><div class="row-actions">${primaryAction}${archived ? "" : `<button class="icon-button" data-edit-class="${escapeHtml(item.id)}" aria-label="Edit ${escapeHtml(item.name)}">✎</button>`}<button class="icon-button" data-delete-class="${escapeHtml(item.id)}" aria-label="Delete ${escapeHtml(item.name)}">×</button></div></div><div class="course-card-bottom"><span>${escapeHtml(item.details || (archived ? "Course materials are preserved in Archived notes." : "No room or notes yet"))}</span><span>${summary}</span></div></div></article>`;
+    const details = item.details?.trim()
+      ? item.details
+      : archived
+        ? "Course materials are preserved in Archived notes."
+        : "No room or details added";
+    const cardMeta = archived
+      ? `<div class="course-card-meta"><div><span>Assignments</span><strong>${assignments}</strong></div><div><span>Quizzes</span><strong>${quizzes}</strong></div></div>`
+      : `<div class="course-card-meta"><div><span>Open assignments</span><strong>${open}</strong></div><div><span>Quizzes</span><strong>${quizzes}</strong></div></div>`;
+    return `<article class="course-card"><div class="course-accent" style="--course-color:${classColor(item, index)}"></div><div class="course-card-body"><div class="course-card-top"><div class="course-card-heading">${status}<h3>${escapeHtml(item.name)}</h3><p>${escapeHtml(item.instructor || "Instructor not added")}</p></div><div class="row-actions">${primaryAction}${archived ? "" : `<button class="icon-button" data-edit-class="${escapeHtml(item.id)}" aria-label="Edit ${escapeHtml(item.name)}">✎</button>`}<button class="icon-button" data-delete-class="${escapeHtml(item.id)}" aria-label="Delete ${escapeHtml(item.name)}">×</button></div></div><div class="course-card-details">${escapeHtml(details)}</div>${cardMeta}</div></article>`;
   }).join("");
   const action = archived ? "" : `<button class="button button-primary" data-add-class>＋ Add a class</button>`;
   const emptyMessage = archived
