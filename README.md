@@ -1,6 +1,6 @@
 # Fieldnotes
 
-Fieldnotes is a personal study workspace for classes, assignments, quizzes,
+Fieldnotes is a personal study workspace for courses, assignments, quizzes,
 notes, and documents. It runs with Docker Compose and stores your data on the
 host.
 
@@ -43,11 +43,11 @@ workspace.
 
 ## Features
 
-- Organize classes, assignments, and calendar events.
+- Organize courses, assignments, and calendar events.
 - Create, import, edit, and export quizzes. Resume saved attempts, review best
   results, and practice missed questions.
 - Write Markdown notes, drag and drop `.md` files into Notes to import them, and
-  browse documents by class.
+  browse documents by course.
 - Convert Word documents and images to PDF.
 - Use separate IPv4 and IPv6 calculators; the IPv4 tools also classify addresses, convert subnet masks, and plan VLSM allocations.
 - Customize the dashboard and choose from 15 color themes.
@@ -64,7 +64,7 @@ material. Fieldnotes supports both a `.quiz` package and a raw JSON quiz file:
   may provide this format when no images are needed or when they cannot create
   a `.quiz` package.
 
-In Fieldnotes, open **Quiz lab**, choose **Import quiz**, select a class and the
+In Fieldnotes, open **Quiz lab**, choose **Import quiz**, select a course and the
 `.quiz` or `.json` file, then confirm the import.
 
 Quizzes can also be exported from the quiz library as shareable `.quiz` files,

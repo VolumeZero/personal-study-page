@@ -23,10 +23,10 @@ const THEME_PALETTES = [
 ];
 const DASHBOARD_WIDGETS = [
   { id: "featuredQuiz", title: "Featured quiz", description: "A daily pick from your quiz library." },
-  { id: "overviewStats", title: "Study overview", description: "Class and assignment counts." },
+  { id: "overviewStats", title: "Study overview", description: "Course and assignment counts." },
   { id: "weeklySchedule", title: "Weekly calendar", description: "Events and assignment due dates for this week." },
   { id: "upcomingAssignments", title: "Upcoming assignments", description: "Your next open assignments." },
-  { id: "classes", title: "My classes", description: "A quick view of your courses." },
+  { id: "classes", title: "My courses", description: "A quick view of your courses." },
   { id: "pinnedNotes", title: "Pinned notes", description: "Shortcuts to notes you use often." },
   { id: "quickActions", title: "Quick actions", description: "Shortcuts to the main study tools." }
 ];
@@ -41,7 +41,7 @@ const MAX_NOTE_IMPORT_FILE_SIZE = 2 * 1024 * 1024;
 const MAX_NOTE_IMPORT_REQUEST_SIZE = 2 * 1024 * 1024;
 const app = document.querySelector("#app");
 const toast = document.querySelector("#toast");
-const titles = { dashboard: "Overview", classes: "My classes", assignments: "Assignments", calendar: "Calendar", quizzes: "Quiz lab", notes: "Notes", documents: "Documents", converter: "File converter", "subnet-calculator": "IPv4", "ipv6-calculator": "IPv6 calculator", settings: "Settings", account: "Account", "quiz-run": "Quiz lab", "quiz-results": "Quiz results" };
+const titles = { dashboard: "Overview", classes: "My courses", assignments: "Assignments", calendar: "Calendar", quizzes: "Quiz lab", notes: "Notes", documents: "Documents", converter: "File converter", "subnet-calculator": "IPv4", "ipv6-calculator": "IPv6 calculator", settings: "Settings", account: "Account", "quiz-run": "Quiz lab", "quiz-results": "Quiz results" };
 const MAX_DOCX_FILE_SIZE = 25 * 1024 * 1024;
 const MAX_IMAGE_PDF_FILE_COUNT = 20;
 const MAX_IMAGE_PDF_FILE_SIZE = 20 * 1024 * 1024;
@@ -259,17 +259,17 @@ async function readServerWorkspace() {
   }
   data.classes = data.classes.map((item) => {
     if (!item || typeof item !== "object" || typeof item.name !== "string") {
-      throw new Error("The server returned an invalid class.");
+      throw new Error("The server returned an invalid course.");
     }
     if (item.archived == null) item.archived = false;
-    if (typeof item.archived !== "boolean") throw new Error("The server returned an invalid class archive status.");
+    if (typeof item.archived !== "boolean") throw new Error("The server returned an invalid course archive status.");
     if (item.notesFolder == null) item.notesFolder = classNotesFolderName(item.name);
-    if (typeof item.notesFolder !== "string") throw new Error("The server returned an invalid class notes folder.");
+    if (typeof item.notesFolder !== "string") throw new Error("The server returned an invalid course notes folder.");
     return item;
   });
   if (data.quizClasses == null) data.quizClasses = {};
   if (typeof data.quizClasses !== "object" || Array.isArray(data.quizClasses)) {
-    throw new Error("The server returned quiz class assignments in an unexpected format.");
+    throw new Error("The server returned quiz course assignments in an unexpected format.");
   }
   data.bestQuizResults ??= {};
   if (typeof data.bestQuizResults !== "object" || Array.isArray(data.bestQuizResults)) {
@@ -539,7 +539,7 @@ function formatDueDate(date) {
 }
 
 function className(id) {
-  return workspace.classes.find((item) => item.id === id)?.name ?? "Class removed";
+  return workspace.classes.find((item) => item.id === id)?.name ?? "Course removed";
 }
 
 function sortedAssignments() {
@@ -1315,7 +1315,7 @@ function renderCalendarGrid(gridStart, start, end) {
   }).join("");
   const addEventButton = classes.length
     ? `<button class="button button-primary" data-add-calendar-event>＋ Add event</button>`
-    : `<button class="button button-primary" data-view="classes">＋ Add a class first</button>`;
+    : `<button class="button button-primary" data-view="classes">＋ Add a course first</button>`;
 
   app.innerHTML = `
     <div class="calendar-page">
@@ -1328,7 +1328,7 @@ function renderCalendarGrid(gridStart, start, end) {
           ${addEventButton}
         </div>
       </div>
-      ${classRows ? `<div class="calendar-legend">${classRows}<span class="calendar-legend-type"><i></i>Lecture / lab / exam</span><span class="calendar-legend-type assignment-key"><i></i>Assignment due</span></div>` : `<div class="calendar-empty-hint">Add a class to schedule events and color-code your timetable.</div>`}
+      ${classRows ? `<div class="calendar-legend">${classRows}<span class="calendar-legend-type"><i></i>Lecture / lab / exam</span><span class="calendar-legend-type assignment-key"><i></i>Assignment due</span></div>` : `<div class="calendar-empty-hint">Add a course to schedule events and color-code your timetable.</div>`}
       <section class="calendar-grid" aria-label="${escapeHtml(monthLabel)} calendar">
         <div class="calendar-weekdays">${weekdays}</div>
         <div class="calendar-days">${dayCells}</div>
@@ -2361,7 +2361,7 @@ function renderDashboardWidget(id, context) {
     return `<section class="section-card ${widget}" data-dashboard-widget="${id}"><div class="section-heading"><div><h2>On your radar</h2><p>Your next things to tackle.</p></div><button class="text-button" type="button" data-view="assignments">All assignments →</button></div><div class="assignment-list">${context.assignmentRows || `<div class="empty-state">Nothing due yet. Add an assignment to keep track of what’s next.</div>`}</div></section>`;
   }
   if (id === "classes") {
-    return `<section class="section-card ${widget}" data-dashboard-widget="${id}"><div class="section-heading"><div><h2>Your classes</h2><p>A home for every course.</p></div><button class="text-button" type="button" data-view="classes">View all →</button></div><div class="class-list">${context.classRows || `<div class="empty-state">Add your first class to get organized.</div>`}</div></section>`;
+    return `<section class="section-card ${widget}" data-dashboard-widget="${id}"><div class="section-heading"><div><h2>Your courses</h2><p>A home for every course.</p></div><button class="text-button" type="button" data-view="classes">View all →</button></div><div class="class-list">${context.classRows || `<div class="empty-state">Add your first course to get organized.</div>`}</div></section>`;
   }
   if (id === "pinnedNotes") {
     const pinnedFolderPaths = [...workspace.pinnedNoteFolders]
@@ -2480,12 +2480,12 @@ function renderClasses() {
       : `<div class="course-card-meta"><div><span>Open assignments</span><strong>${open}</strong></div><div><span>Quizzes</span><strong>${quizzes}</strong></div></div>`;
     return `<article class="course-card"><div class="course-accent" style="--course-color:${classColor(item, index)}"></div><div class="course-card-body"><div class="course-card-top"><div class="course-card-heading">${status}<h3>${escapeHtml(item.name)}</h3><p>${escapeHtml(item.instructor || "Instructor not added")}</p></div><div class="row-actions">${primaryAction}${archived ? "" : `<button class="icon-button" data-edit-class="${escapeHtml(item.id)}" aria-label="Edit ${escapeHtml(item.name)}">✎</button>`}<button class="icon-button" data-delete-class="${escapeHtml(item.id)}" aria-label="Delete ${escapeHtml(item.name)}">×</button></div></div><div class="course-card-details">${escapeHtml(details)}</div>${cardMeta}</div></article>`;
   }).join("");
-  const action = archived ? "" : `<button class="button button-primary" data-add-class>＋ Add a class</button>`;
+  const action = archived ? "" : `<button class="button button-primary" data-add-class>＋ Add a course</button>`;
   const emptyMessage = archived
-    ? "No archived classes. Archive a class when you finish the semester."
-    : "No classes here yet. Add a class to start organizing your semester.";
-  app.innerHTML = `${pageHeading("YOUR COURSE LIST", "My classes.", "A tidy place for the courses you’re taking.", action)}
-    <div class="course-archive-switch" role="group" aria-label="Class archive view"><button class="button button-small ${archived ? "button-quiet" : "button-primary"}" type="button" data-class-archive-view="active" aria-pressed="${!archived}">Active (${activeClasses().length})</button><button class="button button-small ${archived ? "button-primary" : "button-quiet"}" type="button" data-class-archive-view="archived" aria-pressed="${archived}">Archived (${archivedClasses().length})</button></div>
+    ? "No archived courses. Archive a course when you finish the semester."
+    : "No courses here yet. Add a course to start organizing your semester.";
+  app.innerHTML = `${pageHeading("YOUR COURSE LIST", "My courses.", "A tidy place for the courses you’re taking.", action)}
+    <div class="course-archive-switch" role="group" aria-label="Course archive view"><button class="button button-small ${archived ? "button-quiet" : "button-primary"}" type="button" data-class-archive-view="active" aria-pressed="${!archived}">Active (${activeClasses().length})</button><button class="button button-small ${archived ? "button-primary" : "button-quiet"}" type="button" data-class-archive-view="archived" aria-pressed="${archived}">Archived (${archivedClasses().length})</button></div>
     <div class="course-grid">${cards || `<div class="section-card empty-state">${emptyMessage}</div>`}</div>`;
 }
 
@@ -2527,7 +2527,7 @@ function renderAssignments() {
         <span class="class-swatch" style="--course-color:${classColor(item, index)}"></span>
         <div class="assignment-class-heading-copy"><h2>${escapeHtml(item.name)}</h2><span class="assignment-class-count">${count} ${count === 1 ? "assignment" : "assignments"}</span></div>
       </header>
-      <div class="assignment-class-rows">${rows || `<p class="assignment-class-empty">No assignments for this class yet.</p>`}</div>
+      <div class="assignment-class-rows">${rows || `<p class="assignment-class-empty">No assignments for this course yet.</p>`}</div>
     </section>`];
   });
   const knownClassIds = new Set(workspace.classes.map((item) => item.id));
@@ -2540,8 +2540,8 @@ function renderAssignments() {
   }
   const action = classes.length ? `<button class="button button-primary" data-add-assignment>＋ Add an assignment</button>` : "";
   const emptyMessage = classes.length
-    ? "No assignments yet. Add one to organize it under a class."
-    : "No assignments yet. Add a class first, then add your upcoming work here.";
+    ? "No assignments yet. Add one to organize it under a course."
+    : "No assignments yet. Add a course first, then add your upcoming work here.";
   app.innerHTML = `${pageHeading("THE LITTLE THINGS ADD UP", "Assignments.", "Keep due dates in sight and check things off as you go.", action)}
     <div class="assignment-page-list">${groups.join("") || `<div class="section-card empty-state assignment-empty-state">${emptyMessage}</div>`}</div>`;
 }
@@ -2623,7 +2623,7 @@ function renderQuizzes() {
     quizClassFilter = "all";
   }
   const filterOptions = [
-    `<option value="all" ${quizClassFilter === "all" ? "selected" : ""}>All classes</option>`,
+    `<option value="all" ${quizClassFilter === "all" ? "selected" : ""}>All courses</option>`,
     ...(quizArchiveView === "active" ? [`<option value="unassigned" ${quizClassFilter === "unassigned" ? "selected" : ""}>Unassigned</option>`] : []),
     ...classes.map((item) => `<option value="${escapeHtml(item.id)}" ${quizClassFilter === item.id ? "selected" : ""}>${escapeHtml(item.name)}</option>`)
   ].join("");
@@ -2656,7 +2656,7 @@ function renderQuizzes() {
     const practiceActions = pausedProgress
       ? `<button class="button button-primary button-small quiz-resume-button" data-resume-quiz="${escapeHtml(quiz.id)}">Resume quiz <span>↗</span></button><button class="button button-quiet button-small" data-start-quiz="${escapeHtml(quiz.id)}">Start over</button>`
       : `<button class="button button-primary button-small" data-start-quiz="${escapeHtml(quiz.id)}">Start practice <span>↗</span></button>`;
-    return `<article class="quiz-card${cardClass}"${cardStyle}><div class="quiz-card-labels"><div class="quiz-tag">${escapeHtml(badgeLabel)}</div><span class="quiz-status ${quizStatus.className}">${quizStatus.label}</span></div><h3>${escapeHtml(quiz.title)}</h3><p>${escapeHtml(quiz.description || "A quick practice session to help it stick.")}</p><div class="quiz-meta"><span>${quiz.questions.length} QUESTIONS</span><span>·</span><span>SELF-PACED</span></div><div class="quiz-assignment"><label>Class<select data-quiz-class="${escapeHtml(quiz.id)}"><option value="">Unassigned</option>${classOptions}</select></label></div><div class="quiz-card-actions">${practiceActions}<button class="button button-quiet button-small" data-edit-quiz="${escapeHtml(quiz.id)}">Edit</button></div><div class="quiz-card-secondary-actions"><button class="button button-quiet button-small" data-export-quiz="${escapeHtml(quiz.id)}">↓ Export .quiz</button>${bestResultButton}<button class="button button-danger button-small" data-delete-quiz="${escapeHtml(quiz.id)}" aria-label="Delete ${escapeHtml(quiz.title)}">Delete</button></div>${quiz.answerKeyNote ? `<div class="quiz-warning">${escapeHtml(quiz.answerKeyNote)}</div>` : ""}</article>`;
+    return `<article class="quiz-card${cardClass}"${cardStyle}><div class="quiz-card-labels"><div class="quiz-tag">${escapeHtml(badgeLabel)}</div><span class="quiz-status ${quizStatus.className}">${quizStatus.label}</span></div><h3>${escapeHtml(quiz.title)}</h3><p>${escapeHtml(quiz.description || "A quick practice session to help it stick.")}</p><div class="quiz-meta"><span>${quiz.questions.length} QUESTIONS</span><span>·</span><span>SELF-PACED</span></div><div class="quiz-assignment"><label>Course<select data-quiz-class="${escapeHtml(quiz.id)}"><option value="">Unassigned</option>${classOptions}</select></label></div><div class="quiz-card-actions">${practiceActions}<button class="button button-quiet button-small" data-edit-quiz="${escapeHtml(quiz.id)}">Edit</button></div><div class="quiz-card-secondary-actions"><button class="button button-quiet button-small" data-export-quiz="${escapeHtml(quiz.id)}">↓ Export .quiz</button>${bestResultButton}<button class="button button-danger button-small" data-delete-quiz="${escapeHtml(quiz.id)}" aria-label="Delete ${escapeHtml(quiz.title)}">Delete</button></div>${quiz.answerKeyNote ? `<div class="quiz-warning">${escapeHtml(quiz.answerKeyNote)}</div>` : ""}</article>`;
   };
   const cards = filteredQuizzes.map(renderQuizCard).join("");
   const emptyMessage = visibleQuizzes.length
@@ -2715,7 +2715,7 @@ function renderQuizzes() {
     : `<button class="button button-quiet button-small" type="button" data-toggle-quiz-archive>Show active quizzes</button>`;
   app.innerHTML = `${pageHeading("PRACTICE MAKES IT STICK", "Quiz lab.", "Low-pressure practice to help the ideas click.", actions)}
     ${renderQuizDrafts()}
-    <div class="quiz-filter-bar"><label>Class category<select id="quiz-class-filter">${filterOptions}</select></label>${bulkDeleteButton}${archiveButton}</div>
+    <div class="quiz-filter-bar"><label>Course category<select id="quiz-class-filter">${filterOptions}</select></label>${bulkDeleteButton}${archiveButton}</div>
     ${quizContent}`;
 }
 
@@ -3163,7 +3163,7 @@ async function setClassArchived(classId, archived) {
     quizLibrary = workspace.quizzes.filter(validateQuiz);
     if (!archived) classArchiveView = "active";
     render();
-    showToast(archived ? "Class archived with its related items." : "Class restored.");
+    showToast(archived ? "Course archived with its related items." : "Course restored.");
   } catch (error) {
     console.error(`Could not ${archived ? "archive" : "restore"} class.`, error);
     showToast(error.message);
@@ -4785,7 +4785,7 @@ function openClassDialog(item) {
   form.elements.color.value = classColor(item, Math.max(itemIndex, 0));
   form.elements.instructor.value = item?.instructor ?? "";
   form.elements.details.value = item?.details ?? "";
-  document.querySelector("#class-dialog-title").textContent = item ? "Edit class" : "Add a class";
+  document.querySelector("#class-dialog-title").textContent = item ? "Edit course" : "Add a course";
   dialog.showModal();
   form.elements.name.focus();
 }
@@ -4793,7 +4793,7 @@ function openClassDialog(item) {
 function openAssignmentDialog(assignment = null) {
   const classes = activeClasses();
   if (!classes.length) {
-    showToast("Add a class before creating an assignment.");
+    showToast("Add a course before creating an assignment.");
     return;
   }
   const form = document.querySelector("#assignment-form");
@@ -4814,7 +4814,7 @@ function openAssignmentDialog(assignment = null) {
 function openCalendarEventDialog(eventItem = null, selectedDate = dateKey(calendarDate)) {
   const classes = activeClasses();
   if (!classes.length) {
-    showToast("Add a class before creating a calendar event.");
+    showToast("Add a course before creating a calendar event.");
     return;
   }
   const form = document.querySelector("#calendar-event-form");
@@ -5659,7 +5659,7 @@ document.addEventListener("click", async (event) => {
     if (!await persistWorkspace()) return;
     quizLibrary = workspace.quizzes.filter(validateQuiz);
     render();
-    showToast("Class and its related items removed. Its notes were moved to Archived.");
+    showToast("Course and its related items removed. Its notes were moved to Archived.");
     return;
   }
   if (target.dataset.deleteQuiz) {
@@ -5964,7 +5964,7 @@ document.querySelector("#class-form").addEventListener("submit", async (event) =
     existing.id !== id && existing.name.trim().toLowerCase() === item.name.toLowerCase()
   ));
   if (duplicateClass) {
-    showToast(`A class named "${duplicateClass.name}" already exists.`);
+    showToast(`A course named "${duplicateClass.name}" already exists.`);
     form.elements.name.focus();
     return;
   }
@@ -5973,7 +5973,7 @@ document.querySelector("#class-form").addEventListener("submit", async (event) =
   if (!await persistWorkspace()) return;
   form.closest("dialog").close();
   setPage("classes");
-  showToast(id ? "Class updated." : "Class added.");
+  showToast(id ? "Course updated." : "Course added.");
 });
 
 document.querySelector("#assignment-form").addEventListener("submit", async (event) => {
@@ -6090,7 +6090,7 @@ document.addEventListener("change", async (event) => {
     else delete workspace.quizClasses[quizId];
     if (!await persistWorkspace()) return;
     renderQuizzes();
-    showToast("Quiz class updated.");
+    showToast("Quiz course updated.");
     return;
   }
   if (event.target.id !== "quiz-file") return;
@@ -6314,7 +6314,7 @@ async function initializeWorkspace() {
       || Boolean(navigator.serviceWorker?.controller && error instanceof TypeError);
     const heading = connectionUnavailable ? "Connection unavailable" : "Can’t reach your study workspace";
     const message = connectionUnavailable
-      ? "The app shell is available offline, but your classes, notes, and assignments need a connection."
+      ? "The app shell is available offline, but your courses, notes, and assignments need a connection."
       : escapeHtml(error.message);
     app.innerHTML = `<section class="section-card"><div class="section-heading"><div><h2>${heading}</h2><p>${message}</p></div></div><div class="assignment-list"><button class="button button-primary" data-retry>Try again</button></div></section>`;
     showToast(connectionUnavailable ? "Reconnect to load your workspace." : "Check that the Docker Compose app is running, then try again.");
