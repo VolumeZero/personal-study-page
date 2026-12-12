@@ -638,11 +638,20 @@ h1 { margin-bottom: 8px; font-size: clamp(29px, 3.2vw, 39px); line-height: 1.2; 
 .quiz-edit-dialog textarea { scrollbar-width: thin; scrollbar-color: var(--mint) var(--base-deep); }
 .quiz-edit-dialog textarea[name="answerKeyNote"] { min-height: 120px; resize: vertical; line-height: 1.5; }
 .quiz-editor-questions { display: grid; gap: 12px; }
-.quiz-editor-question { display: grid; gap: 12px; min-width: 0; margin: 0; padding: 15px; border: 1px solid var(--line); border-radius: 8px; background: color-mix(in srgb, var(--panel-light) 35%, var(--panel)); }
-.quiz-editor-question legend { padding: 0 6px; color: var(--mint); font: 10px var(--mono); letter-spacing: .08em; text-transform: uppercase; }
-.quiz-editor-question textarea { resize: vertical; line-height: 1.5; }
-.quiz-editor-question .question-review-toggle { display: flex; align-items: center; gap: 8px; }
-.quiz-editor-question .question-review-toggle input { width: auto; accent-color: var(--mint); }
+.quiz-editor-question { min-width: 0; margin: 0; border: 1px solid var(--line); border-radius: 8px; background: color-mix(in srgb, var(--panel-light) 35%, var(--panel)); overflow: hidden; }
+.quiz-editor-question > summary { display: grid; grid-template-columns: 82px minmax(0, 1fr) 18px; align-items: center; gap: 10px; min-height: 52px; padding: 10px 14px; cursor: pointer; list-style: none; }
+.quiz-editor-question > summary::-webkit-details-marker { display: none; }
+.quiz-editor-question > summary:hover { background: color-mix(in srgb, var(--panel-light) 55%, transparent); }
+.quiz-editor-question[open] > summary { border-bottom: 1px solid var(--line); }
+.quiz-question-summary-number { color: var(--mint); font: 10px var(--mono); letter-spacing: .08em; }
+.quiz-question-summary-text { min-width: 0; overflow: hidden; color: var(--ink); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.quiz-question-chevron { color: var(--muted); text-align: center; transition: transform .15s ease; }
+.quiz-editor-question[open] .quiz-question-chevron { transform: rotate(180deg); }
+.quiz-editor-question-fields { display: grid; gap: 12px; min-width: 0; margin: 0; padding: 15px; border: 0; }
+.quiz-editor-question-fields textarea { resize: vertical; line-height: 1.5; }
+.quiz-editor-question-fields .question-review-toggle { display: flex; align-items: center; gap: 8px; }
+.quiz-editor-question-fields .question-review-toggle input { width: auto; accent-color: var(--mint); }
+.quiz-editor-question-actions { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding-top: 2px; }
 .quiz-image-alt-row.image-alt-missing { color: var(--red); }
 .quiz-image-alt-row.image-alt-missing input { border-color: var(--red); box-shadow: 0 0 0 2px color-mix(in srgb, var(--red) 18%, transparent); }
 .quiz-image-upload { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; }
@@ -894,6 +903,18 @@ h1 { margin-bottom: 8px; font-size: clamp(29px, 3.2vw, 39px); line-height: 1.2; 
 .manual-actions button.selected { border-color: var(--mint); color: var(--mint); background: color-mix(in srgb, var(--mint) 12%, var(--panel)); }
 .note { color: var(--muted); font-size: 11px; line-height: 1.6; }
 .toast { position: fixed; right: 23px; bottom: 20px; z-index: 10; max-width: min(390px, calc(100vw - 32px)); padding: 11px 15px; transform: translateY(12px); border: 1px solid #43645f; border-radius: 7px; background: #1a3337; color: #d8f4e9; opacity: 0; pointer-events: none; font-size: 12px; transition: opacity .2s, transform .2s; }
+dialog > .toast {
+  position: fixed;
+  right: 23px;
+  bottom: 20px;
+  z-index: 2147483647;
+  opacity: 0;
+  box-shadow: 0 12px 32px #0009;
+  backdrop-filter: none;
+}
+dialog > .toast.visible {
+  opacity: 1;
+}
 .toast.visible { transform: translateY(0); opacity: 1; }
 .form-dialog { width: min(420px, calc(100% - 28px)); padding: 23px; border: 1px solid var(--line); border-radius: 11px; background: var(--panel); color: var(--ink); box-shadow: 0 20px 70px #0008; }
 .form-dialog::backdrop { background: color-mix(in srgb, var(--base-deep) 78%, transparent); backdrop-filter: blur(3px); }
@@ -1243,4 +1264,20 @@ h1 { margin-bottom: 8px; font-size: clamp(29px, 3.2vw, 39px); line-height: 1.2; 
 .avatar {
   padding: 0;
   cursor: pointer;
+}
+
+@media (max-width: 700px) {
+  .quiz-editor-question > summary {
+    grid-template-columns: 74px minmax(0, 1fr) 18px;
+    padding-inline: 11px;
+  }
+  .quiz-editor-question-fields {
+    padding: 12px;
+  }
+  .quiz-editor-question-actions {
+    align-items: stretch;
+  }
+  .quiz-editor-question-actions .button {
+    min-height: 38px;
+  }
 }

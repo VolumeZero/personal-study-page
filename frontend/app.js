@@ -515,6 +515,12 @@ function renderQuizQuestionImage(quiz, question) {
 
 function showToast(message) {
   toast.textContent = message;
+  const openDialog = document.querySelector("dialog[open]");
+  if (openDialog && !openDialog.contains(toast)) {
+    openDialog.append(toast);
+  } else if (!openDialog && toast.closest("dialog")) {
+    document.body.append(toast);
+  }
   toast.classList.add("visible");
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => toast.classList.remove("visible"), 3800);
@@ -2717,32 +2723,42 @@ function renderQuizQuestionEditor(question, index) {
   const isManualReview = question.manualReview === true;
   const options = Array.isArray(question.options) ? question.options : [];
   const answer = Array.isArray(question.answer) ? question.answer.join("\n") : question.answer ?? "";
-  return `<fieldset class="quiz-editor-question" data-quiz-question>
-    <legend data-question-legend>Question ${index + 1}</legend>
-    <label>Question text<textarea data-question-text rows="2" required>${escapeHtml(question.text ?? "")}</textarea></label>
-    <label>Question type<select data-question-type>
-      <option value="multiple-choice" ${question.type === "multiple-choice" ? "selected" : ""}>Multiple choice</option>
-      <option value="multiple-select" ${question.type === "multiple-select" ? "selected" : ""}>Select all that apply</option>
-      <option value="boolean" ${question.type === "boolean" ? "selected" : ""}>True / false</option>
-      <option value="short-answer" ${question.type === "short-answer" ? "selected" : ""}>Short answer</option>
-    </select></label>
-    <label class="question-options-row">Options<textarea data-question-options rows="3" placeholder="One option per line">${escapeHtml(options.join("\n"))}</textarea><span class="form-hint">Enter one choice per line.</span></label>
-    <label class="question-answer-row">Correct answer<input data-question-choice-answer value="${escapeHtml(Array.isArray(question.answer) ? question.answer[0] ?? "" : question.answer ?? "")}" placeholder="Must match one option exactly"></label>
-    <label class="question-answer-row">Correct answers<textarea data-question-multi-answer rows="3" placeholder="One correct option per line">${escapeHtml(Array.isArray(question.answer) ? question.answer.join("\n") : "")}</textarea><span class="form-hint">Enter every correct option exactly as it appears above, one per line.</span></label>
-    <label class="question-answer-row">Correct answer<select data-question-boolean-answer><option value="True" ${question.answer === "True" ? "selected" : ""}>True</option><option value="False" ${question.answer === "False" ? "selected" : ""}>False</option></select></label>
-    <label class="question-answer-row">Accepted answers<textarea data-question-short-answer rows="2" placeholder="One accepted answer per line">${escapeHtml(answer)}</textarea><span class="form-hint">Answer matching ignores case and punctuation.</span></label>
-    <label class="question-review-toggle"><input data-question-manual type="checkbox" ${isManualReview ? "checked" : ""}> Learner will self-review this question</label>
-    <label class="question-review-prompt-row">Self-review prompt<textarea data-question-review-prompt rows="2" placeholder="What should the learner check?">${escapeHtml(question.reviewPrompt ?? "")}</textarea></label>
-    <label>Image file path <span class="optional">(optional)</span><input data-question-image value="${escapeHtml(question.image ?? "")}" placeholder="network-topologies.png"></label>
-    <div class="quiz-image-upload">
-      <input class="quiz-image-file-input" data-question-image-file type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/bmp">
-      <button class="button button-quiet button-small" type="button" data-upload-quiz-image>Choose image from device</button>
-      <span class="form-hint" data-question-image-upload-status>Upload an image directly to this quiz.</span>
-    </div>
-    <label class="quiz-image-alt-row">Image description <span class="optional">(required when image is set)</span><input data-question-image-alt value="${escapeHtml(question.imageAlt ?? "")}" placeholder="Describe what the image shows"></label>
-    <label>Explanation <span class="optional">(optional)</span><textarea data-question-explanation rows="2">${escapeHtml(question.explanation ?? "")}</textarea></label>
-    <button class="button button-danger button-small" type="button" data-remove-quiz-question>Remove question</button>
-  </fieldset>`;
+  const summary = question.text?.trim() || "New question";
+  return `<details class="quiz-editor-question" data-quiz-question>
+    <summary>
+      <span class="quiz-question-summary-number">QUESTION ${index + 1}</span>
+      <span class="quiz-question-summary-text" data-question-summary>${escapeHtml(summary)}</span>
+      <span class="quiz-question-chevron" aria-hidden="true">⌄</span>
+    </summary>
+    <fieldset class="quiz-editor-question-fields">
+      <label>Question text<textarea data-question-text rows="2" required>${escapeHtml(question.text ?? "")}</textarea></label>
+      <label>Question type<select data-question-type>
+        <option value="multiple-choice" ${question.type === "multiple-choice" ? "selected" : ""}>Multiple choice</option>
+        <option value="multiple-select" ${question.type === "multiple-select" ? "selected" : ""}>Select all that apply</option>
+        <option value="boolean" ${question.type === "boolean" ? "selected" : ""}>True / false</option>
+        <option value="short-answer" ${question.type === "short-answer" ? "selected" : ""}>Short answer</option>
+      </select></label>
+      <label class="question-options-row">Options<textarea data-question-options rows="3" placeholder="One option per line">${escapeHtml(options.join("\n"))}</textarea><span class="form-hint">Enter one choice per line.</span></label>
+      <label class="question-answer-row">Correct answer<input data-question-choice-answer value="${escapeHtml(Array.isArray(question.answer) ? question.answer[0] ?? "" : question.answer ?? "")}" placeholder="Must match one option exactly"></label>
+      <label class="question-answer-row">Correct answers<textarea data-question-multi-answer rows="3" placeholder="One correct option per line">${escapeHtml(Array.isArray(question.answer) ? question.answer.join("\n") : "")}</textarea><span class="form-hint">Enter every correct option exactly as it appears above, one per line.</span></label>
+      <label class="question-answer-row">Correct answer<select data-question-boolean-answer><option value="True" ${question.answer === "True" ? "selected" : ""}>True</option><option value="False" ${question.answer === "False" ? "selected" : ""}>False</option></select></label>
+      <label class="question-answer-row">Accepted answers<textarea data-question-short-answer rows="2" placeholder="One accepted answer per line">${escapeHtml(answer)}</textarea><span class="form-hint">Answer matching ignores case and punctuation.</span></label>
+      <label class="question-review-toggle"><input data-question-manual type="checkbox" ${isManualReview ? "checked" : ""}> Learner will self-review this question</label>
+      <label class="question-review-prompt-row">Self-review prompt<textarea data-question-review-prompt rows="2" placeholder="What should the learner check?">${escapeHtml(question.reviewPrompt ?? "")}</textarea></label>
+      <label>Image file path <span class="optional">(optional)</span><input data-question-image value="${escapeHtml(question.image ?? "")}" placeholder="network-topologies.png"></label>
+      <div class="quiz-image-upload">
+        <input class="quiz-image-file-input" data-question-image-file type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/bmp">
+        <button class="button button-quiet button-small" type="button" data-upload-quiz-image>Choose image from device</button>
+        <span class="form-hint" data-question-image-upload-status>Upload an image directly to this quiz.</span>
+      </div>
+      <label class="quiz-image-alt-row">Image description <span class="optional">(required when image is set)</span><input data-question-image-alt value="${escapeHtml(question.imageAlt ?? "")}" placeholder="Describe what the image shows"></label>
+      <label>Explanation <span class="optional">(optional)</span><textarea data-question-explanation rows="2">${escapeHtml(question.explanation ?? "")}</textarea></label>
+      <div class="quiz-editor-question-actions">
+        <button class="button button-danger button-small" type="button" data-remove-quiz-question>Remove question</button>
+        <button class="button button-primary button-small" type="button" data-save-quiz-question>Save question</button>
+      </div>
+    </fieldset>
+  </details>`;
 }
 
 function updateQuizQuestionEditorFields(card) {
@@ -2763,6 +2779,88 @@ function updateQuizImageAltField(card) {
   const missingDescription = Boolean(imagePath) && !imageAlt.value.trim();
   imageAlt.closest("label").classList.toggle("image-alt-missing", missingDescription);
   imageAlt.setAttribute("aria-invalid", String(missingDescription));
+}
+
+function readQuizQuestionEditor(card) {
+  const type = card.querySelector("[data-question-type]").value;
+  const text = card.querySelector("[data-question-text]").value.trim();
+  const manualReview = card.querySelector("[data-question-manual]").checked;
+  let originalQuestion = {};
+  try {
+    originalQuestion = JSON.parse(card.dataset.originalQuestion || "{}");
+  } catch (error) {
+    console.error("Could not read the quiz question being edited.", error);
+  }
+  const question = {
+    ...originalQuestion,
+    type,
+    text,
+    explanation: card.querySelector("[data-question-explanation]").value.trim()
+  };
+  delete question.options;
+  delete question.answer;
+  delete question.manualReview;
+  delete question.reviewPrompt;
+  delete question.image;
+  delete question.imageAlt;
+  if (type !== "short-answer") {
+    question.options = type === "boolean"
+      ? ["True", "False"]
+      : card.querySelector("[data-question-options]").value.split("\n").map((option) => option.trim()).filter(Boolean);
+  }
+  if (manualReview) {
+    question.manualReview = true;
+    question.reviewPrompt = card.querySelector("[data-question-review-prompt]").value.trim();
+  } else if (type === "multiple-choice") {
+    question.answer = card.querySelector("[data-question-choice-answer]").value.trim();
+  } else if (type === "multiple-select") {
+    question.answer = card.querySelector("[data-question-multi-answer]").value.split("\n").map((answer) => answer.trim()).filter(Boolean);
+  } else if (type === "boolean") {
+    question.answer = card.querySelector("[data-question-boolean-answer]").value;
+  } else {
+    const answers = card.querySelector("[data-question-short-answer]").value.split("\n").map((answer) => answer.trim()).filter(Boolean);
+    question.answer = answers.length === 1 ? answers[0] : answers;
+  }
+  const image = card.querySelector("[data-question-image]").value.trim();
+  const imageAlt = card.querySelector("[data-question-image-alt]").value.trim();
+  if (image) {
+    question.image = image.replace(/\\/g, "/").replace(/^\/+/, "");
+    question.imageAlt = imageAlt;
+  }
+  return question;
+}
+
+function validateQuizQuestion(question) {
+  if (!question.text) return "Enter question text.";
+  if (question.type === "multiple-choice") {
+    if (question.options.length < 2 || new Set(question.options).size !== question.options.length) {
+      return "Multiple-choice questions need at least two unique options.";
+    }
+    if (!question.manualReview && !question.options.includes(question.answer)) {
+      return "The correct answer must match one of the options exactly.";
+    }
+  } else if (question.type === "multiple-select") {
+    if (question.options.length < 2 || new Set(question.options).size !== question.options.length) {
+      return "Select-all questions need at least two unique options.";
+    }
+    if (!question.manualReview && (!Array.isArray(question.answer) || !question.answer.length
+      || new Set(question.answer).size !== question.answer.length
+      || question.answer.some((answer) => !question.options.includes(answer)))) {
+      return "Enter one or more correct answers that match the options exactly.";
+    }
+  } else if (question.type === "boolean" && !question.manualReview && !["True", "False"].includes(question.answer)) {
+    return "Choose True or False as the correct answer.";
+  } else if (question.type === "short-answer" && !question.manualReview
+    && !(Array.isArray(question.answer) ? question.answer.length : Boolean(question.answer))) {
+    return "Enter at least one accepted answer.";
+  }
+  if (question.image) {
+    if (!isValidQuizImagePath(question.image)) return "The image path must be under images/.";
+    if (!question.imageAlt) return "Enter an image description.";
+  } else if (question.imageAlt) {
+    return "Remove the image description or add an image path.";
+  }
+  return "";
 }
 
 function openQuizEditor(quizId) {
@@ -2822,52 +2920,7 @@ function readQuizEditor(form, originalQuiz) {
     questions: []
   };
   for (const card of form.querySelectorAll("[data-quiz-question]")) {
-    const type = card.querySelector("[data-question-type]").value;
-    const text = card.querySelector("[data-question-text]").value.trim();
-    const manualReview = card.querySelector("[data-question-manual]").checked;
-    let originalQuestion = {};
-    try {
-      originalQuestion = JSON.parse(card.dataset.originalQuestion || "{}");
-    } catch (error) {
-      console.error("Could not read the quiz question being edited.", error);
-    }
-    const question = {
-      ...originalQuestion,
-      type,
-      text,
-      explanation: card.querySelector("[data-question-explanation]").value.trim()
-    };
-    delete question.options;
-    delete question.answer;
-    delete question.manualReview;
-    delete question.reviewPrompt;
-    delete question.image;
-    delete question.imageAlt;
-    if (type !== "short-answer") {
-      question.options = type === "boolean"
-        ? ["True", "False"]
-        : card.querySelector("[data-question-options]").value.split("\n").map((option) => option.trim()).filter(Boolean);
-    }
-    if (manualReview) {
-      question.manualReview = true;
-      question.reviewPrompt = card.querySelector("[data-question-review-prompt]").value.trim();
-    } else if (type === "multiple-choice") {
-      question.answer = card.querySelector("[data-question-choice-answer]").value.trim();
-    } else if (type === "multiple-select") {
-      question.answer = card.querySelector("[data-question-multi-answer]").value.split("\n").map((answer) => answer.trim()).filter(Boolean);
-    } else if (type === "boolean") {
-      question.answer = card.querySelector("[data-question-boolean-answer]").value;
-    } else {
-      const answers = card.querySelector("[data-question-short-answer]").value.split("\n").map((answer) => answer.trim()).filter(Boolean);
-      question.answer = answers.length === 1 ? answers[0] : answers;
-    }
-    const image = card.querySelector("[data-question-image]").value.trim();
-    const imageAlt = card.querySelector("[data-question-image-alt]").value.trim();
-    if (image) {
-      question.image = image.replace(/\\/g, "/").replace(/^\/+/, "");
-      question.imageAlt = imageAlt;
-    }
-    updatedQuiz.questions.push(question);
+    updatedQuiz.questions.push(readQuizQuestionEditor(card));
   }
   return updatedQuiz;
 }
@@ -5476,7 +5529,77 @@ document.addEventListener("click", async (event) => {
     question.dataset.originalQuestion = "{}";
     questions.append(question);
     updateQuizQuestionEditorFields(question);
-    question.querySelector("[data-question-text]").focus();
+    return;
+  }
+  if (target.hasAttribute("data-save-quiz-question")) {
+    const card = target.closest("[data-quiz-question]");
+    if (!card) return;
+    const question = readQuizQuestionEditor(card);
+    const index = Array.from(document.querySelectorAll("#quiz-editor-questions [data-quiz-question]")).indexOf(card);
+    const validationError = validateQuizQuestion(question);
+    if (validationError) {
+      showToast(`Question ${index + 1}: ${validationError}`);
+      card.open = true;
+      card.querySelector("[data-question-text]").focus();
+      return;
+    }
+    target.disabled = true;
+    try {
+      const form = document.querySelector("#quiz-edit-form");
+      if (editingQuizId) {
+        const workspaceIndex = workspace.quizzes.findIndex((quiz) => quiz.id === editingQuizId);
+        const libraryIndex = quizLibrary.findIndex((quiz) => quiz.id === editingQuizId);
+        if (workspaceIndex < 0 || libraryIndex < 0) {
+          showToast("That quiz could not be found.");
+          return;
+        }
+        const baseQuiz = workspace.quizzes[workspaceIndex];
+        const questions = [...baseQuiz.questions];
+        if (index >= questions.length) questions.push(question);
+        else questions[index] = question;
+        const updatedQuiz = {
+          ...baseQuiz,
+          title: form.elements.title.value.trim() || baseQuiz.title,
+          description: form.elements.description.value.trim(),
+          answerKeyNote: form.elements.answerKeyNote.value.trim(),
+          questions
+        };
+        workspace.quizzes[workspaceIndex] = updatedQuiz;
+        delete workspace.bestQuizResults[editingQuizId];
+        delete workspace.pausedQuizRuns[editingQuizId];
+        if (!await persistWorkspace()) return;
+        quizLibrary[libraryIndex] = updatedQuiz;
+      } else if (editingQuizDraftId) {
+        const drafts = readQuizDrafts();
+        const draftIndex = drafts.findIndex((draft) => draft.id === editingQuizDraftId);
+        const baseDraft = draftIndex >= 0
+          ? drafts[draftIndex]
+          : { id: editingQuizDraftId, category: "Manual quiz", questions: [] };
+        const questions = [...(baseDraft.questions || [])];
+        if (index >= questions.length) questions.push(question);
+        else questions[index] = question;
+        const updatedDraft = {
+          ...baseDraft,
+          title: form.elements.title.value.trim(),
+          description: form.elements.description.value.trim(),
+          answerKeyNote: form.elements.answerKeyNote.value.trim(),
+          questions,
+          savedAt: new Date().toISOString()
+        };
+        const nextDrafts = drafts.filter((draft) => draft.id !== editingQuizDraftId);
+        nextDrafts.unshift(updatedDraft);
+        if (!await writeQuizDrafts(nextDrafts)) return;
+      } else {
+        showToast("Save or reopen this quiz before saving a question.");
+        return;
+      }
+      card.dataset.originalQuestion = JSON.stringify(question);
+      card.querySelector("[data-question-summary]").textContent = question.text;
+      card.open = false;
+      showToast(`Question ${index + 1} saved.`);
+    } finally {
+      target.disabled = false;
+    }
     return;
   }
   if (target.hasAttribute("data-upload-quiz-image")) {
@@ -5492,7 +5615,7 @@ document.addEventListener("click", async (event) => {
     }
     target.closest("[data-quiz-question]").remove();
     document.querySelectorAll("#quiz-editor-questions [data-quiz-question]").forEach((card, index) => {
-      card.querySelector("[data-question-legend]").textContent = `Question ${index + 1}`;
+      card.querySelector(".quiz-question-summary-number").textContent = `QUESTION ${index + 1}`;
     });
     return;
   }
