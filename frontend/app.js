@@ -226,7 +226,7 @@ async function loadServerStatus() {
     document.querySelector("#server-disk-used").textContent = `${formatBytes(status.diskUsedBytes)} used`;
     document.querySelector("#server-disk-free").textContent = `${formatBytes(status.diskFreeBytes)} free`;
     document.querySelector("#server-database-size").textContent = formatBytes(status.databaseBytes);
-    document.querySelector("#sidebar-app-version").textContent = `APP v${status.version}`;
+    document.querySelector("#sidebar-app-version").textContent = `v${status.version.replace(/^v/i, "")}`;
     document.querySelector("#server-disk-fill").style.width = `${diskPercent}%`;
     diskMeter.setAttribute("aria-valuenow", String(diskPercent));
     diskMeter.setAttribute("aria-valuetext", `${diskPercent}% used`);
@@ -240,7 +240,7 @@ async function loadServerStatus() {
     document.querySelector("#server-disk-used").textContent = "Storage unavailable";
     document.querySelector("#server-disk-free").textContent = "";
     document.querySelector("#server-database-size").textContent = "--";
-    document.querySelector("#sidebar-app-version").textContent = "APP version unavailable";
+    document.querySelector("#sidebar-app-version").textContent = "Version unavailable";
     document.querySelector("#server-disk-fill").style.width = "0";
     const diskMeter = document.querySelector("#server-disk-meter");
     diskMeter.setAttribute("aria-valuenow", "0");
