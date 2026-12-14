@@ -471,7 +471,7 @@ async function saveWorkspace() {
     return true;
   } catch (error) {
     console.error("Could not save workspace data to the server.", error);
-    showToast(error.message || "Your changes could not be saved to the server. Check your connection and try again.");
+    showErrorToast(error.message || "Your changes could not be saved to the server. Check your connection and try again.");
     return false;
   }
 }
@@ -513,8 +513,12 @@ function renderQuizQuestionImage(quiz, question) {
   return `<figure class="quiz-question-image"><img src="${quizImageUrl(quiz.id, question.image)}" alt="${escapeHtml(alt)}" loading="lazy">${question.imageAlt ? `<figcaption>${escapeHtml(question.imageAlt)}</figcaption>` : ""}</figure>`;
 }
 
-function showToast(message) {
+function showToast(message, type = null) {
   toast.textContent = message;
+  const inferredError = type == null && /^(could|cannot|can't|unable|missing|invalid|failed|failure|check|enter|choose|add|save or|that .*(could|cannot)|the .*failed|some .*invalid|reconnect|no )\b/i.test(String(message).trim());
+  const isError = type === "error" || inferredError;
+  toast.classList.toggle("is-error", isError);
+  toast.setAttribute("role", isError ? "alert" : "status");
   const openDialog = document.querySelector("dialog[open]");
   if (openDialog && !openDialog.contains(toast)) {
     openDialog.append(toast);
@@ -524,6 +528,10 @@ function showToast(message) {
   toast.classList.add("visible");
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => toast.classList.remove("visible"), 3800);
+}
+
+function showErrorToast(message) {
+  showToast(message, "error");
 }
 
 function formatDueDate(date) {
@@ -911,7 +919,7 @@ async function openDocument(path) {
     file = { ...file, ...metadata };
   } catch (error) {
     console.error("Could not verify the stored document.", error);
-    showToast(error.message);
+    showErrorToast(error.message);
     return;
   }
   activeDocumentPath = path;
@@ -2723,6 +2731,7 @@ function renderQuizQuestionEditor(question, index) {
   const isManualReview = question.manualReview === true;
   const options = Array.isArray(question.options) ? question.options : [];
   const answer = Array.isArray(question.answer) ? question.answer.join("\n") : question.answer ?? "";
+  const maxSelections = Number.isInteger(question.maxSelections) ? question.maxSelections : "";
   const summary = question.text?.trim() || "New question";
   return `<details class="quiz-editor-question" data-quiz-question>
     <summary>
@@ -2739,6 +2748,7 @@ function renderQuizQuestionEditor(question, index) {
         <option value="short-answer" ${question.type === "short-answer" ? "selected" : ""}>Short answer</option>
       </select></label>
       <label class="question-options-row">Options<textarea data-question-options rows="3" placeholder="One option per line">${escapeHtml(options.join("\n"))}</textarea><span class="form-hint">Enter one choice per line.</span></label>
+      <label class="question-max-selections-row">Maximum selections <span class="optional">(optional)</span><input data-question-max-selections type="number" min="1" step="1" value="${escapeHtml(maxSelections)}" placeholder="No limit"><span class="form-hint">Leave blank to allow unlimited selections.</span></label>
       <label class="question-answer-row">Correct answer<input data-question-choice-answer value="${escapeHtml(Array.isArray(question.answer) ? question.answer[0] ?? "" : question.answer ?? "")}" placeholder="Must match one option exactly"></label>
       <label class="question-answer-row">Correct answers<textarea data-question-multi-answer rows="3" placeholder="One correct option per line">${escapeHtml(Array.isArray(question.answer) ? question.answer.join("\n") : "")}</textarea><span class="form-hint">Enter every correct option exactly as it appears above, one per line.</span></label>
       <label class="question-answer-row">Correct answer<select data-question-boolean-answer><option value="True" ${question.answer === "True" ? "selected" : ""}>True</option><option value="False" ${question.answer === "False" ? "selected" : ""}>False</option></select></label>
@@ -2765,6 +2775,8 @@ function updateQuizQuestionEditorFields(card) {
   const type = card.querySelector("[data-question-type]").value;
   const manual = card.querySelector("[data-question-manual]").checked;
   card.querySelector(".question-options-row").hidden = type === "short-answer";
+  card.querySelector(".question-max-selections-row").hidden = type !== "multiple-select";
+  updateQuizMaxSelectionsLimit(card);
   card.querySelector("[data-question-choice-answer]").closest("label").hidden = type !== "multiple-choice" || manual;
   card.querySelector("[data-question-multi-answer]").closest("label").hidden = type !== "multiple-select" || manual;
   card.querySelector("[data-question-boolean-answer]").closest("label").hidden = type !== "boolean" || manual;
@@ -2779,6 +2791,16 @@ function updateQuizImageAltField(card) {
   const missingDescription = Boolean(imagePath) && !imageAlt.value.trim();
   imageAlt.closest("label").classList.toggle("image-alt-missing", missingDescription);
   imageAlt.setAttribute("aria-invalid", String(missingDescription));
+}
+
+function updateQuizMaxSelectionsLimit(card) {
+  const maxInput = card.querySelector("[data-question-max-selections]");
+  if (!maxInput) return;
+  const optionCount = card.querySelector("[data-question-options]")
+    .value.split("\n").map((option) => option.trim()).filter(Boolean)
+    .filter((option, index, options) => options.indexOf(option) === index).length;
+  if (optionCount > 0) maxInput.max = String(optionCount);
+  else maxInput.removeAttribute("max");
 }
 
 function readQuizQuestionEditor(card) {
@@ -2803,6 +2825,7 @@ function readQuizQuestionEditor(card) {
   delete question.reviewPrompt;
   delete question.image;
   delete question.imageAlt;
+  delete question.maxSelections;
   if (type !== "short-answer") {
     question.options = type === "boolean"
       ? ["True", "False"]
@@ -2820,6 +2843,10 @@ function readQuizQuestionEditor(card) {
   } else {
     const answers = card.querySelector("[data-question-short-answer]").value.split("\n").map((answer) => answer.trim()).filter(Boolean);
     question.answer = answers.length === 1 ? answers[0] : answers;
+  }
+  if (type === "multiple-select") {
+    const maxSelectionsValue = card.querySelector("[data-question-max-selections]").value.trim();
+    if (maxSelectionsValue) question.maxSelections = Number(maxSelectionsValue);
   }
   const image = card.querySelector("[data-question-image]").value.trim();
   const imageAlt = card.querySelector("[data-question-image-alt]").value.trim();
@@ -2842,6 +2869,14 @@ function validateQuizQuestion(question) {
   } else if (question.type === "multiple-select") {
     if (question.options.length < 2 || new Set(question.options).size !== question.options.length) {
       return "Select-all questions need at least two unique options.";
+    }
+    if (question.maxSelections != null
+      && (!Number.isInteger(question.maxSelections) || question.maxSelections < 1 || question.maxSelections > question.options.length)) {
+      return "Maximum selections must be a whole number from 1 to the number of options.";
+    }
+    if (!question.manualReview && question.maxSelections != null
+      && Array.isArray(question.answer) && question.answer.length > question.maxSelections) {
+      return "Maximum selections cannot be lower than the number of correct answers.";
     }
     if (!question.manualReview && (!Array.isArray(question.answer) || !question.answer.length
       || new Set(question.answer).size !== question.answer.length
@@ -2970,66 +3005,66 @@ async function saveQuizEdits(form) {
     };
   const updatedQuiz = readQuizEditor(form, originalQuiz);
   if (!updatedQuiz.title) {
-    showToast("Enter a title for this quiz.");
+    showErrorToast("Enter a title for this quiz.");
     form.elements.title.focus();
     return;
   }
   if (!updatedQuiz.questions.length) {
-    showToast("A quiz must have at least one question.");
+    showErrorToast("A quiz must have at least one question.");
     return;
   }
   for (const [index, question] of updatedQuiz.questions.entries()) {
     if (!question.text) {
-      showToast(`Enter text for question ${index + 1}.`);
+      showErrorToast(`Enter text for question ${index + 1}.`);
       return;
     }
     if (question.type === "multiple-choice") {
       if (question.options.length < 2 || new Set(question.options).size !== question.options.length) {
-        showToast(`Question ${index + 1} needs at least two unique options.`);
+        showErrorToast(`Question ${index + 1} needs at least two unique options.`);
         return;
       }
       if (!question.manualReview && !question.options.includes(question.answer)) {
-        showToast(`Question ${index + 1}’s correct answer must match one of its options.`);
+        showErrorToast(`Question ${index + 1}’s correct answer must match one of its options.`);
         return;
       }
     }
     if (question.type === "multiple-select") {
       if (question.options.length < 2 || new Set(question.options).size !== question.options.length) {
-        showToast(`Question ${index + 1} needs at least two unique options.`);
+        showErrorToast(`Question ${index + 1} needs at least two unique options.`);
         return;
       }
       if (!question.manualReview && (!Array.isArray(question.answer) || !question.answer.length
         || new Set(question.answer).size !== question.answer.length
         || question.answer.some((answer) => !question.options.includes(answer)))) {
-        showToast(`Question ${index + 1} needs one or more correct answers that match its options exactly.`);
+        showErrorToast(`Question ${index + 1} needs one or more correct answers that match its options exactly.`);
         return;
       }
     }
     if (question.type === "boolean" && !question.manualReview && !["True", "False"].includes(question.answer)) {
-      showToast(`Choose a correct answer for question ${index + 1}.`);
+      showErrorToast(`Choose a correct answer for question ${index + 1}.`);
       return;
     }
     if (question.type === "short-answer" && !question.manualReview
       && !(Array.isArray(question.answer) ? question.answer.length : Boolean(question.answer))) {
-      showToast(`Add at least one accepted answer for question ${index + 1}.`);
+      showErrorToast(`Add at least one accepted answer for question ${index + 1}.`);
       return;
     }
     if (question.image) {
       if (!isValidQuizImagePath(question.image)) {
-        showToast(`Question ${index + 1} image must be a relative file path under images/.`);
+        showErrorToast(`Question ${index + 1} image must be a relative file path under images/.`);
         return;
       }
       if (!question.imageAlt) {
-        showToast(`Question ${index + 1} needs an image description.`);
+        showErrorToast(`Question ${index + 1} needs an image description.`);
         return;
       }
     } else if (question.imageAlt) {
-      showToast(`Question ${index + 1} has an image description but no image path.`);
+      showErrorToast(`Question ${index + 1} has an image description but no image path.`);
       return;
     }
   }
   if (!validateQuiz(updatedQuiz)) {
-    showToast("Some quiz details are invalid. Check the question types and answers.");
+    showErrorToast("Some quiz details are invalid. Check the question types and answers.");
     return;
   }
   if (!editingQuizId) {
@@ -3112,7 +3147,7 @@ async function importQuiz(form) {
     showToast("Quiz imported and saved to your server.");
   } catch (error) {
     console.error("Quiz import failed.", error);
-    showToast(error.message);
+    showErrorToast(error.message);
   }
 }
 
@@ -4281,8 +4316,18 @@ function renderQuizQuestion() {
   const options = isChoiceQuestion
     ? activeQuizOptionOrders[quizIndex] ?? question.options
     : question.options;
+  const maxSelections = getQuizMaxSelections(question);
+  const selectedValues = Array.isArray(value) ? value : [];
   const body = isChoiceQuestion || question.type === "boolean"
-    ? `${question.type === "multiple-select" ? `<p class="question-select-hint">Select all that apply.</p>` : ""}<div class="question-options">${options.map((option) => `<label class="option-row"><input type="${question.type === "multiple-select" ? "checkbox" : "radio"}" name="answer" value="${escapeHtml(option)}" ${question.type === "multiple-select" ? (Array.isArray(value) && value.includes(option) ? "checked" : "") : (value === option ? "checked" : "")}><span>${escapeHtml(option)}</span></label>`).join("")}</div>`
+    ? `${question.type === "multiple-select" ? `<p class="question-select-hint">${maxSelections ? `Select up to ${maxSelections}.` : "Select all that apply."}</p>` : ""}<div class="question-options">${options.map((option) => {
+      const checked = question.type === "multiple-select"
+        ? selectedValues.includes(option)
+        : value === option;
+      const disabled = question.type === "multiple-select" && maxSelections
+        ? !checked && selectedValues.length >= maxSelections
+        : false;
+      return `<label class="option-row"><input type="${question.type === "multiple-select" ? "checkbox" : "radio"}" name="answer" value="${escapeHtml(option)}" ${checked ? "checked" : ""}${disabled ? " disabled" : ""}><span>${escapeHtml(option)}</span></label>`;
+    }).join("")}</div>`
     : `<textarea class="answer-input" name="answer" placeholder="Write what you remember…">${escapeHtml(value)}</textarea>`;
   const image = renderQuizQuestionImage(activeQuiz, question);
   const percent = Math.round(((quizIndex + 1) / activeQuiz.questions.length) * 100);
@@ -4896,6 +4941,11 @@ function validateQuiz(quiz) {
     const validText = typeof question.text === "string" && question.text.trim().length > 0;
     const validOptions = question.type === "short-answer" || (Array.isArray(question.options) && question.options.length > 1 && question.options.every((option) => typeof option === "string"));
     const validAnswer = question.manualReview === true || typeof question.answer === "string" || Array.isArray(question.answer);
+    const validMaxSelections = question.type !== "multiple-select" || question.maxSelections == null
+      || (Number.isInteger(question.maxSelections) && question.maxSelections >= 1
+        && Array.isArray(question.options) && question.maxSelections <= question.options.length
+        && (question.manualReview === true || !Array.isArray(question.answer)
+          || question.answer.length <= question.maxSelections));
     const validMultiSelectAnswer = question.type !== "multiple-select" || question.manualReview === true
       || (Array.isArray(question.answer) && question.answer.length > 0
         && new Set(question.answer).size === question.answer.length
@@ -4903,7 +4953,7 @@ function validateQuiz(quiz) {
     const validImage = question.image == null
       ? !question.imageAlt
       : isValidQuizImagePath(question.image) && typeof question.imageAlt === "string" && question.imageAlt.trim().length > 0;
-    return validType && validText && validOptions && validAnswer && validMultiSelectAnswer && validImage;
+    return validType && validText && validOptions && validAnswer && validMaxSelections && validMultiSelectAnswer && validImage;
   });
 }
 
@@ -4983,8 +5033,13 @@ async function resumeQuiz(quizId) {
     const value = quiz.questions[index]?.type === "multiple-select"
       ? Array.isArray(answer?.value) && answer.value.every((item) => typeof item === "string") ? answer.value : []
       : typeof answer?.value === "string" ? answer.value : "";
+    const resumedValue = quiz.questions[index]?.type === "multiple-select"
+      ? (getQuizMaxSelections(quiz.questions[index])
+        ? value.slice(0, getQuizMaxSelections(quiz.questions[index]))
+        : value)
+      : value;
     return {
-      value,
+      value: resumedValue,
       manualCorrect: typeof answer?.manualCorrect === "boolean" ? answer.manualCorrect : null
     };
   });
@@ -5538,7 +5593,7 @@ document.addEventListener("click", async (event) => {
     const index = Array.from(document.querySelectorAll("#quiz-editor-questions [data-quiz-question]")).indexOf(card);
     const validationError = validateQuizQuestion(question);
     if (validationError) {
-      showToast(`Question ${index + 1}: ${validationError}`);
+      showErrorToast(`Question ${index + 1}: ${validationError}`);
       card.open = true;
       card.querySelector("[data-question-text]").focus();
       return;
@@ -5550,7 +5605,7 @@ document.addEventListener("click", async (event) => {
         const workspaceIndex = workspace.quizzes.findIndex((quiz) => quiz.id === editingQuizId);
         const libraryIndex = quizLibrary.findIndex((quiz) => quiz.id === editingQuizId);
         if (workspaceIndex < 0 || libraryIndex < 0) {
-          showToast("That quiz could not be found.");
+          showErrorToast("That quiz could not be found.");
           return;
         }
         const baseQuiz = workspace.quizzes[workspaceIndex];
@@ -5590,7 +5645,7 @@ document.addEventListener("click", async (event) => {
         nextDrafts.unshift(updatedDraft);
         if (!await writeQuizDrafts(nextDrafts)) return;
       } else {
-        showToast("Save or reopen this quiz before saving a question.");
+        showErrorToast("Save or reopen this quiz before saving a question.");
         return;
       }
       card.dataset.originalQuestion = JSON.stringify(question);
@@ -5877,11 +5932,16 @@ document.addEventListener("submit", async (event) => {
 });
 
 document.addEventListener("input", (event) => {
+  if (event.target.matches("[data-question-options]")) {
+    updateQuizMaxSelectionsLimit(event.target.closest("[data-quiz-question]"));
+    return;
+  }
   if (event.target.matches("[data-question-image], [data-question-image-alt]")) {
     updateQuizImageAltField(event.target.closest("[data-quiz-question]"));
     return;
   }
   if (page === "quiz-run" && event.target.matches('[name="answer"]')) {
+    if (activeQuiz?.questions[quizIndex]?.type === "multiple-select") enforceQuizSelectionLimit();
     scheduleQuizProgressSave();
     return;
   }
@@ -5932,10 +5992,39 @@ document.addEventListener("keydown", (event) => {
   void saveActiveNote();
 });
 
+function getQuizMaxSelections(question) {
+  return question?.type === "multiple-select"
+    && Number.isInteger(question.maxSelections)
+    && question.maxSelections > 0
+    ? question.maxSelections
+    : null;
+}
+
+function enforceQuizSelectionLimit() {
+  const question = activeQuiz?.questions[quizIndex];
+  const maxSelections = getQuizMaxSelections(question);
+  if (!maxSelections) return;
+  const inputs = Array.from(app.querySelectorAll('input[name="answer"][type="checkbox"]'));
+  const checked = inputs.filter((input) => input.checked);
+  if (checked.length > maxSelections) {
+    const lastChecked = document.activeElement?.matches?.('input[name="answer"][type="checkbox"]')
+      ? document.activeElement
+      : checked[checked.length - 1];
+    if (lastChecked) lastChecked.checked = false;
+    showErrorToast(`Choose no more than ${maxSelections} options.`);
+  }
+  const remainingChecked = inputs.filter((input) => input.checked).length;
+  inputs.forEach((input) => {
+    input.disabled = !input.checked && remainingChecked >= maxSelections;
+  });
+}
+
 function collectCurrentAnswer() {
   const question = activeQuiz.questions[quizIndex];
   if (question.type === "multiple-select") {
-    quizAnswers[quizIndex].value = Array.from(app.querySelectorAll('input[name="answer"]:checked'), (input) => input.value);
+    const maxSelections = getQuizMaxSelections(question);
+    const selected = Array.from(app.querySelectorAll('input[name="answer"]:checked'), (input) => input.value);
+    quizAnswers[quizIndex].value = maxSelections ? selected.slice(0, maxSelections) : selected;
     if (!question.manualReview) quizAnswers[quizIndex].manualCorrect = null;
     return;
   }
@@ -6008,6 +6097,7 @@ document.querySelector("#assignment-form").addEventListener("submit", async (eve
 
 document.addEventListener("change", async (event) => {
   if (page === "quiz-run" && event.target.matches('[name="answer"]')) {
+    if (activeQuiz?.questions[quizIndex]?.type === "multiple-select") enforceQuizSelectionLimit();
     scheduleQuizProgressSave();
     return;
   }

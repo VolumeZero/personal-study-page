@@ -50,6 +50,8 @@ Include `options` as an array of at least two distinct strings. Set `answer` to 
 
 Use `type: "multiple-select"` when more than one option is correct and the learner must tick every correct choice. Include `options` as an array of at least two distinct strings and `answer` as a non-empty array containing every correct option's exact text. The order of strings in `answer` does not matter. The learner must select the complete correct set; selecting only some correct choices or any incorrect choice is marked wrong (there is no partial credit).
 
+You may optionally add `maxSelections` to set the maximum number of choices the learner can select. It must be a positive integer no greater than the number of options and at least the number of correct answers. Omit `maxSelections` when the question has no selection limit.
+
 If the correct set is uncertain or ambiguous, use `manualReview: true` and explain what the learner should check in `reviewPrompt` instead of guessing.
 
 ### True / false
@@ -68,6 +70,7 @@ If the answer cannot be reliably determined, use `manualReview: true` instead of
 - `explanation`: short answer rationale or study note, shown with quiz results.
 - `manualReview`: boolean. Set to `true` to let the learner self-grade; an `answer` is not required.
 - `reviewPrompt`: guidance shown for a self-review question.
+- `maxSelections`: for `multiple-select` questions only, an optional positive integer limiting the number of choices the learner can select. It must not exceed the number of `options` and must be at least the number of correct answers. Omit it for unlimited selections.
 
 ## Image handling
 
@@ -122,7 +125,8 @@ If the answer cannot be reliably determined, use `manualReview: true` instead of
       "type": "multiple-select",
       "text": "Which are private IPv4 address ranges?",
       "options": ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "192.0.2.0/24"],
-      "answer": ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"]
+      "answer": ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"],
+      "maxSelections": 3
     }
   ]
 }
@@ -134,6 +138,7 @@ If the answer cannot be reliably determined, use `manualReview: true` instead of
 2. Check that each question has a supported `type` and non-empty `text`.
 3. Check that multiple-choice, multiple-select, and boolean questions have at least two distinct string `options`.
 4. For auto-graded questions, verify that `answer` is a string or an array of strings. A multiple-choice answer must exactly match one option; a multiple-select answer must be a non-empty array of unique options and include the complete correct set.
-5. If images are included in a `.quiz` package, verify each question's `image` path matches a file under `images/` and has a non-empty `imageAlt`. If an image could not be included, identify the question and direct the user to attach it through Edit after import.
-6. Use `manualReview: true` rather than fabricating a key for uncertain, ambiguous, or course-specific answers.
-7. Confirm the question count and order against the source material.
+5. If a multiple-select question includes `maxSelections`, verify that it is a positive integer, is no greater than the number of options, and is at least the number of correct answers.
+6. If images are included in a `.quiz` package, verify each question's `image` path matches a file under `images/` and has a non-empty `imageAlt`. If an image could not be included, identify the question and direct the user to attach it through Edit after import.
+7. Use `manualReview: true` rather than fabricating a key for uncertain, ambiguous, or course-specific answers.
+8. Confirm the question count and order against the source material.

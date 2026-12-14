@@ -910,7 +910,8 @@ h1 { margin-bottom: 8px; font-size: clamp(29px, 3.2vw, 39px); line-height: 1.2; 
 .manual-actions button { padding: 6px 9px; border: 1px solid var(--line); border-radius: 5px; background: var(--panel-light); color: var(--ink); cursor: pointer; font-size: 10px; }
 .manual-actions button.selected { border-color: var(--mint); color: var(--mint); background: color-mix(in srgb, var(--mint) 12%, var(--panel)); }
 .note { color: var(--muted); font-size: 11px; line-height: 1.6; }
-.toast { position: fixed; right: 23px; bottom: 20px; z-index: 10; max-width: min(390px, calc(100vw - 32px)); padding: 11px 15px; transform: translateY(12px); border: 1px solid #43645f; border-radius: 7px; background: #1a3337; color: #d8f4e9; opacity: 0; pointer-events: none; font-size: 12px; transition: opacity .2s, transform .2s; }
+.toast { position: fixed; right: 23px; bottom: 20px; z-index: 10; max-width: min(390px, calc(100vw - 32px)); padding: 11px 15px; transform: translateY(12px); border: 1px solid color-mix(in srgb, var(--mint) 42%, var(--line)); border-radius: 7px; background: var(--mint-dark); color: var(--ink); opacity: 0; pointer-events: none; font-size: 12px; transition: opacity .2s, transform .2s; }
+.toast.is-error { border-color: var(--red); background: color-mix(in srgb, var(--red) 12%, var(--panel)); color: var(--ink); }
 dialog > .toast {
   position: fixed;
   right: 23px;
