@@ -1580,6 +1580,8 @@ function renderNotesWorkspace() {
               <button class="note-toolbar-button" type="button" data-note-command="strike" aria-label="Strikethrough" title="Strikethrough (${modKey}+Shift+S)" aria-keyshortcuts="${modAriaKey}+Shift+S"><s>S</s></button>
               <button class="note-toolbar-button" type="button" data-note-command="bulletList" aria-label="Bulleted list" title="Bulleted list (${modKey}+Shift+8)" aria-keyshortcuts="${modAriaKey}+Shift+8">• List</button>
               <button class="note-toolbar-button" type="button" data-note-command="orderedList" aria-label="Numbered list" title="Numbered list (${modKey}+Shift+7)" aria-keyshortcuts="${modAriaKey}+Shift+7">1. List</button>
+              <button class="note-toolbar-button" type="button" data-note-command="indentList" aria-label="Indent list item" title="Indent list item (Tab)" disabled>↳ Indent</button>
+              <button class="note-toolbar-button" type="button" data-note-command="outdentList" aria-label="Outdent list item" title="Outdent list item (Shift+Tab)" disabled>↰ Outdent</button>
               <button class="note-toolbar-button" type="button" data-note-command="blockquote" aria-label="Blockquote" title="Blockquote (${modKey}+Shift+B)" aria-keyshortcuts="${modAriaKey}+Shift+B">Quote</button>
               <button class="note-toolbar-button" type="button" data-note-command="code" aria-label="Inline code" title="Inline code (${modKey}+E)" aria-keyshortcuts="${modAriaKey}+E">Code</button>
               <button class="note-toolbar-button" type="button" data-note-command="insertTable" aria-label="Insert table" title="Insert a 3 by 3 table">▦ Table</button>
@@ -1656,6 +1658,8 @@ function runNoteCommand(command) {
     strike: () => chain.toggleStrike().run(),
     bulletList: () => chain.toggleBulletList().run(),
     orderedList: () => chain.toggleOrderedList().run(),
+    indentList: () => chain.sinkListItem("listItem").run(),
+    outdentList: () => chain.liftListItem("listItem").run(),
     blockquote: () => chain.toggleBlockquote().run(),
     code: () => chain.toggleCode().run(),
     insertTable: () => chain.insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run(),
@@ -1681,7 +1685,9 @@ function updateNoteToolbar() {
     ["code", noteEditor.isActive("code")]
   ]);
   const tableCommands = new Set(["addRowAfter", "addColumnAfter", "deleteTable"]);
+  const listCommands = new Set(["indentList", "outdentList"]);
   const inTable = noteEditor.isActive("table");
+  const inList = noteEditor.isActive("bulletList") || noteEditor.isActive("orderedList");
   app.querySelectorAll(".note-toolbar-button[data-note-command]").forEach((button) => {
     const command = button.dataset.noteCommand;
     if (activeCommands.has(command)) {
@@ -1690,6 +1696,7 @@ function updateNoteToolbar() {
       button.setAttribute("aria-pressed", String(active));
     }
     if (tableCommands.has(command)) button.disabled = !inTable;
+    if (listCommands.has(command)) button.disabled = !inList;
   });
 }
 

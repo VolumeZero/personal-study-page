@@ -1025,7 +1025,7 @@ dialog > .toast.visible {
   ::-webkit-scrollbar-track { background: var(--base-deep); }
   ::-webkit-scrollbar-thumb { border: 1px solid var(--base-deep); border-radius: 6px; background: color-mix(in srgb, var(--mint) 52%, var(--panel-light)); }
   ::-webkit-scrollbar-thumb:active { background: var(--mint); }
-  .sidebar { inset: 0 0 0 auto; width: min(290px, 86vw); height: 100vh; height: 100dvh; flex-direction: column; align-items: stretch; padding: 18px 19px; border-top: 0; border-right: 0; border-left: 1px solid var(--line); transform: translateX(102%); transition: transform .22s ease; z-index: 12; }
+  .sidebar { inset: 0 0 0 auto; width: min(290px, 86vw); height: 100vh; height: 100dvh; flex-direction: column; align-items: stretch; padding: 18px 19px; border-top: 0; border-right: 0; border-left: 1px solid var(--line); transform: translateX(102%); transition: transform .22s ease; z-index: 30; }
   :root[data-mobile-nav-side="left"] .sidebar { inset: 0 auto 0 0; border-right: 1px solid var(--line); border-left: 0; transform: translateX(-102%); }
   :root.mobile-nav-open .sidebar, :root[data-mobile-nav-side="left"].mobile-nav-open .sidebar { transform: translateX(0); }
   .brand { display: flex; margin: 0 0 34px 5px; }
@@ -1037,9 +1037,11 @@ dialog > .toast.visible {
   .mobile-nav-toggle { position: fixed; right: 16px; bottom: calc(16px + env(safe-area-inset-bottom)); z-index: 20; display: grid; place-items: center; width: 48px; height: 48px; border: 1px solid color-mix(in srgb, var(--mint) 60%, var(--line)); border-radius: 50%; background: var(--mint); color: var(--base-deep); box-shadow: 0 5px 18px #0007; cursor: pointer; font-size: 23px; }
   :root.mobile-nav-open .mobile-nav-toggle { visibility: hidden; pointer-events: none; }
   :root[data-mobile-nav-side="left"] .mobile-nav-toggle { right: auto; left: 16px; }
-  .mobile-nav-backdrop { position: fixed; inset: 0; z-index: 11; border: 0; background: #070d18b8; }
+  .mobile-nav-backdrop { position: fixed; inset: 0; z-index: 29; border: 0; background: #070d18b8; }
   :root.mobile-nav-open { overflow: hidden; }
   :root.mobile-nav-open .mobile-nav-backdrop { display: block; }
+  :root.mobile-nav-open .notes-browser,
+  :root.mobile-nav-open .notes-browser-backdrop { visibility: hidden; pointer-events: none; }
   .main-panel { margin-left: 0; padding-bottom: 0; }
   .topbar { height: 59px; padding-inline: 19px; }
   .local-badge { font-size: 0; gap: 0; }
@@ -1093,6 +1095,8 @@ dialog > .toast.visible {
   .notes-layout:not(.browser-hidden) .notes-browser { visibility: visible; }
   .notes-browser-backdrop { position: fixed; inset: 0 0 calc(76px + env(safe-area-inset-bottom)); z-index: 14; display: block; border: 0; background: #070d18a8; opacity: 1; transition: opacity .22s ease; }
   .notes-layout.browser-hidden .notes-browser-backdrop { visibility: hidden; opacity: 0; pointer-events: none; }
+  :root.mobile-nav-open .notes-layout .notes-browser,
+  :root.mobile-nav-open .notes-layout .notes-browser-backdrop { visibility: hidden !important; opacity: 0 !important; pointer-events: none !important; }
   .notes-browser-grabber { display: block; flex: 0 0 auto; width: 34px; height: 4px; margin: 0 auto 10px; border-radius: 3px; background: var(--line); }
   .notes-browser-heading { margin-bottom: 10px; }
   .notes-list { flex: 1; min-height: 80px; max-height: none; }

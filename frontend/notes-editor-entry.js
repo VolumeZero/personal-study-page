@@ -93,8 +93,22 @@ window.createNotesEditor = (element, initialValue, onChange, onImagePaste) => {
           else editor.commands.goToNextCell();
           return true;
         }
+        if (editor.isActive("bulletList") || editor.isActive("orderedList")) {
+          event.preventDefault();
+          if (event.shiftKey) editor.commands.liftListItem("listItem");
+          else editor.commands.sinkListItem("listItem");
+          return true;
+        }
         event.preventDefault();
-        view.dispatch(view.state.tr.insertText("\u00a0\u00a0\u00a0\u00a0"));
+        if (event.shiftKey) {
+          const { from, $from } = view.state.selection;
+          const textBefore = $from.parent.textBetween(0, $from.parentOffset, "\n", "\n");
+          const leadingWhitespace = textBefore.match(/^(?: {4})*/)?.[0] ?? "";
+          const removeCount = leadingWhitespace.length >= 4 ? 4 : 0;
+          if (removeCount) view.dispatch(view.state.tr.delete(from - removeCount, from));
+        } else {
+          view.dispatch(view.state.tr.insertText("    "));
+        }
         return true;
       },
       handlePaste: (_view, event) => {
