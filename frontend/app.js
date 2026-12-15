@@ -257,6 +257,10 @@ async function readServerWorkspace() {
   if (!data || !Array.isArray(data.classes) || !Array.isArray(data.assignments) || !Array.isArray(data.quizzes)) {
     throw new Error("The server returned workspace data in an unexpected format.");
   }
+  data.revision ??= 1;
+  if (!Number.isInteger(data.revision) || data.revision < 1) {
+    throw new Error("The server returned an invalid workspace revision.");
+  }
   data.classes = data.classes.map((item) => {
     if (!item || typeof item !== "object" || typeof item.name !== "string") {
       throw new Error("The server returned an invalid course.");
@@ -468,6 +472,9 @@ async function saveWorkspace() {
     });
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || `Workspace save failed with status ${response.status}.`);
+    if (Number.isInteger(data.revision) && data.revision >= 1) {
+      workspace.revision = data.revision;
+    }
     return true;
   } catch (error) {
     console.error("Could not save workspace data to the server.", error);
@@ -753,7 +760,9 @@ function renderDocumentRows() {
       <button class="note-list-item note-folder-item${classFolderClass}"${classFolderStyle} type="button" data-open-document-folder="${escapeHtml(folder.path)}">
         <span class="note-folder-icon" aria-hidden="true">▰</span><span class="note-list-copy"><strong>${escapeHtml(folder.name)}</strong><small>${formatBytes(folder.size)} · folder</small></span><span class="note-item-arrow">›</span>
       </button>
-      <button class="icon-button note-delete-button" type="button" data-delete-document-folder="${escapeHtml(folder.path)}" aria-label="Delete folder ${escapeHtml(folder.name)}" title="Delete folder and its contents">×</button>
+      ${renderFileContextMenu(`Actions for ${folder.name}`, [
+        { label: "Delete folder", attrs: `data-delete-document-folder="${escapeHtml(folder.path)}"`, danger: true }
+      ])}
     </div>`;
   }).join("");
   const files = documentIndex.files.map((file) => `
@@ -762,9 +771,11 @@ function renderDocumentRows() {
         <span class="note-file-icon" aria-hidden="true">${file.preview === "pdf" ? "▧" : file.preview === "markdown" ? "M↓" : "▤"}</span>
         <span class="note-list-copy"><strong>${escapeHtml(file.name)}</strong><small>${formatBytes(file.size)} · ${new Date(file.modified * 1000).toLocaleDateString()}</small></span>
       </button>
-      <a class="icon-button document-download-button" href="/api/documents/download?path=${encodeURIComponent(file.path)}" download aria-label="Download ${escapeHtml(file.name)}" title="Download">↓</a>
-      <button class="icon-button document-move-button" type="button" data-move-document="${escapeHtml(file.path)}" aria-label="Move ${escapeHtml(file.name)}" title="Move document">↪</button>
-      <button class="icon-button note-delete-button" type="button" data-delete-document="${escapeHtml(file.path)}" aria-label="Delete ${escapeHtml(file.name)}" title="Delete file">×</button>
+      ${renderFileContextMenu(`Actions for ${file.name}`, [
+        { label: "Download", href: `/api/documents/download?path=${encodeURIComponent(file.path)}`, download: true },
+        { label: "Move", attrs: `data-move-document="${escapeHtml(file.path)}"` },
+        { label: "Delete", attrs: `data-delete-document="${escapeHtml(file.path)}"`, danger: true }
+      ])}
     </div>`).join("");
   return `${linkedNotes}${folders}${files || (!linkedNotes && !folders ? `<p class="note-list-empty">This folder is empty. Upload a file or create a folder to get started.</p>` : "")}`;
 }
@@ -1705,6 +1716,19 @@ function archivedFolderHasContents() {
     || notesIndex.files.some((file) => file.path.startsWith("Archived/"));
 }
 
+function renderFileContextMenu(label, items) {
+  const menuItems = items.map((item) => {
+    if (item.href) {
+      return `<a role="menuitem" class="file-context-menu-item${item.danger ? " danger" : ""}" href="${escapeHtml(item.href)}"${item.download ? " download" : ""}>${escapeHtml(item.label)}</a>`;
+    }
+    return `<button type="button" role="menuitem" class="file-context-menu-item${item.danger ? " danger" : ""}" ${item.attrs}>${escapeHtml(item.label)}</button>`;
+  }).join("");
+  return `<div class="file-context-menu-wrap">
+    <button type="button" class="icon-button file-context-menu-button" data-file-context-menu aria-expanded="false" aria-label="${escapeHtml(label)}" title="${escapeHtml(label)}">⋮</button>
+    <div class="file-context-menu" role="menu" hidden>${menuItems}</div>
+  </div>`;
+}
+
 function renderNoteList() {
   if (noteSearchQuery.trim()) {
     if (noteSearchLoading) return `<p class="note-list-empty">Searching notes…</p>`;
@@ -1716,9 +1740,11 @@ function renderNoteList() {
           <strong>${escapeHtml(result.name)}</strong><small>${escapeHtml(result.path)}</small>
           ${result.matches.map((match) => `<span>Line ${match.line}: ${escapeHtml(match.text)}</span>`).join("")}
         </button>
-        <button class="icon-button note-move-button" type="button" data-move-note="${escapeHtml(result.path)}" aria-label="Move note ${escapeHtml(result.name)}" title="Move note">↪</button>
-        ${renderNotePinButton(result.path)}
-        <button class="icon-button note-delete-button" type="button" data-delete-note="${escapeHtml(result.path)}" aria-label="Delete note ${escapeHtml(result.name)}" title="Delete note">×</button>
+        ${renderFileContextMenu(`Actions for ${result.name}`, [
+          { label: workspace.pinnedNotes.includes(result.path) ? "Unpin note" : "Pin note", attrs: `data-toggle-pinned-note="${escapeHtml(result.path)}"` },
+          { label: "Move", attrs: `data-move-note="${escapeHtml(result.path)}"` },
+          { label: "Delete", attrs: `data-delete-note="${escapeHtml(result.path)}"`, danger: true }
+        ])}
       </div>`).join("")}`;
   }
 
@@ -1738,8 +1764,10 @@ function renderNoteList() {
     const classFolderStyle = classFolder ? ` style="--course-color:${classColor(classFolder)}"` : "";
     return `<div class="note-browser-item">
       <button class="note-list-item note-folder-item${classFolderClass}"${classFolderStyle} data-open-note-folder="${escapeHtml(folder)}"><span class="note-folder-icon" aria-hidden="true">▰</span><span class="note-list-copy"><strong>${escapeHtml(name)}</strong><small>Folder</small></span><span class="note-item-arrow">›</span></button>
-      ${folder.toLowerCase() === "archived" ? "" : renderNoteFolderPinButton(folder)}
-      ${folder.toLowerCase() === "archived" ? "" : `<button class="icon-button note-delete-button" type="button" data-delete-note-folder="${escapeHtml(folder)}" aria-label="Delete folder ${escapeHtml(name)}" title="Delete folder">×</button>`}
+      ${folder.toLowerCase() === "archived" ? "" : renderFileContextMenu(`Actions for ${name}`, [
+        { label: workspace.pinnedNoteFolders.includes(folder) ? "Unpin folder" : "Pin folder", attrs: `data-toggle-pinned-note-folder="${escapeHtml(folder)}"` },
+        { label: "Delete folder", attrs: `data-delete-note-folder="${escapeHtml(folder)}"`, danger: true }
+      ])}
     </div>`;
   }).join("");
   const fileRows = noteFiles.map((file) => `
@@ -1747,9 +1775,11 @@ function renderNoteList() {
       <button class="note-list-item ${file.path === activeNotePath ? "selected" : ""}" data-open-note="${escapeHtml(file.path)}">
         <span class="note-file-icon" aria-hidden="true">▤</span><span class="note-list-copy"><strong>${escapeHtml(file.name)}</strong><small>${new Date(file.modified * 1000).toLocaleDateString()}</small></span>
       </button>
-      <button class="icon-button note-move-button" type="button" data-move-note="${escapeHtml(file.path)}" aria-label="Move note ${escapeHtml(file.name)}" title="Move note">↪</button>
-      ${renderNotePinButton(file.path)}
-      <button class="icon-button note-delete-button" type="button" data-delete-note="${escapeHtml(file.path)}" aria-label="Delete note ${escapeHtml(file.name)}" title="Delete note">×</button>
+      ${renderFileContextMenu(`Actions for ${file.name}`, [
+        { label: workspace.pinnedNotes.includes(file.path) ? "Unpin note" : "Pin note", attrs: `data-toggle-pinned-note="${escapeHtml(file.path)}"` },
+        { label: "Move", attrs: `data-move-note="${escapeHtml(file.path)}"` },
+        { label: "Delete", attrs: `data-delete-note="${escapeHtml(file.path)}"`, danger: true }
+      ])}
     </div>`).join("");
   return `${folderRows}${fileRows || (!folderRows ? `<p class="note-list-empty">No notes in this folder yet.</p>` : "")}`;
 }
@@ -1772,22 +1802,27 @@ async function togglePinnedNote(path) {
     showToast(`You can pin up to ${MAX_PINNED_NOTES} notes.`);
     return;
   }
-  workspace.pinnedNotes = isPinned
-    ? workspace.pinnedNotes.filter((item) => item !== path)
-    : [...workspace.pinnedNotes, path];
-  if (!await persistWorkspace()) return;
+  const pinned = !isPinned;
+  try {
+    const response = await fetch("/api/notes/pinned", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ kind: "note", path, pinned })
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || "Could not update the pinned note.");
+    workspace.pinnedNotes = pinned
+      ? [...workspace.pinnedNotes.filter((item) => item !== path), path]
+      : workspace.pinnedNotes.filter((item) => item !== path);
+    if (Number.isInteger(data.revision)) workspace.revision = data.revision;
+  } catch (error) {
+    console.error("Could not update pinned note.", error);
+    showErrorToast(error.message);
+    return;
+  }
   if (page === "dashboard") renderDashboard();
   else {
-    app.querySelectorAll("[data-toggle-pinned-note]").forEach((button) => {
-      if (button.dataset.togglePinnedNote !== path) return;
-      const pinned = workspace.pinnedNotes.includes(path);
-      const label = pinned ? "Unpin note" : "Pin note";
-      button.classList.toggle("is-pinned", pinned);
-      button.setAttribute("aria-pressed", String(pinned));
-      button.setAttribute("aria-label", `${label} ${path}`);
-      button.title = label;
-      button.textContent = pinned ? "★" : "☆";
-    });
+    renderNotesWorkspace();
   }
 }
 
@@ -1797,22 +1832,27 @@ async function togglePinnedNoteFolder(path) {
     showToast(`You can pin up to ${MAX_PINNED_NOTE_FOLDERS} folders.`);
     return;
   }
-  workspace.pinnedNoteFolders = isPinned
-    ? workspace.pinnedNoteFolders.filter((item) => item !== path)
-    : [...workspace.pinnedNoteFolders, path];
-  if (!await persistWorkspace()) return;
+  const pinned = !isPinned;
+  try {
+    const response = await fetch("/api/notes/pinned", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ kind: "folder", path, pinned })
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || "Could not update the pinned folder.");
+    workspace.pinnedNoteFolders = pinned
+      ? [...workspace.pinnedNoteFolders.filter((item) => item !== path), path]
+      : workspace.pinnedNoteFolders.filter((item) => item !== path);
+    if (Number.isInteger(data.revision)) workspace.revision = data.revision;
+  } catch (error) {
+    console.error("Could not update pinned folder.", error);
+    showErrorToast(error.message);
+    return;
+  }
   if (page === "dashboard") renderDashboard();
   else {
-    app.querySelectorAll("[data-toggle-pinned-note-folder]").forEach((button) => {
-      if (button.dataset.togglePinnedNoteFolder !== path) return;
-      const pinned = workspace.pinnedNoteFolders.includes(path);
-      const label = pinned ? "Unpin folder" : "Pin folder";
-      button.classList.toggle("is-pinned", pinned);
-      button.setAttribute("aria-pressed", String(pinned));
-      button.setAttribute("aria-label", `${label} ${path}`);
-      button.title = label;
-      button.textContent = pinned ? "★" : "☆";
-    });
+    renderNotesWorkspace();
   }
 }
 
@@ -3134,27 +3174,44 @@ function openQuizImportDialog() {
 }
 
 async function importQuiz(form) {
-  const file = form.elements.file.files?.[0];
-  if (!file) return;
+  const files = [...(form.elements.file.files ?? [])];
+  if (!files.length) return;
+  const confirmButton = document.querySelector("#quiz-import-confirm");
+  confirmButton.disabled = true;
+  const classId = form.elements.classId.value;
+  const imported = [];
+  const failed = [];
   try {
-    const classId = form.elements.classId.value;
-    const response = await fetch(`/api/quizzes/import?classId=${encodeURIComponent(classId)}`, {
-      method: "POST",
-      headers: { "X-Fieldnotes-File-Name": file.name },
-      body: file
-    });
-    const data = await response.json();
-    if (!response.ok) throw new Error(data.error || `Quiz import failed with status ${response.status}.`);
-    const quiz = data.quiz;
-    if (!validateQuiz(quiz)) throw new Error("That quiz package was imported but failed validation.");
-    workspace = await readServerWorkspace();
-    quizLibrary = workspace.quizzes.filter(validateQuiz);
-    form.closest("dialog").close();
-    renderQuizzes();
-    showToast("Quiz imported and saved to your server.");
+    for (const file of files) {
+      try {
+        const response = await fetch(`/api/quizzes/import?classId=${encodeURIComponent(classId)}`, {
+          method: "POST",
+          headers: { "X-Fieldnotes-File-Name": file.name },
+          body: file
+        });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || `Quiz import failed with status ${response.status}.`);
+        if (!validateQuiz(data.quiz)) throw new Error("The imported quiz failed validation.");
+        imported.push(file.name);
+      } catch (error) {
+        failed.push(`${file.name}: ${error.message}`);
+      }
+    }
+    if (imported.length) {
+      workspace = await readServerWorkspace();
+      quizLibrary = workspace.quizzes.filter(validateQuiz);
+      form.closest("dialog").close();
+      renderQuizzes();
+      if (failed.length) showErrorToast(`Imported ${imported.length}. Failed ${failed.length}: ${failed[0]}`);
+      else showToast(`${imported.length} ${imported.length === 1 ? "quiz" : "quizzes"} imported and saved.`);
+    } else {
+      showErrorToast(failed[0] || "No quiz files could be imported.");
+    }
   } catch (error) {
     console.error("Quiz import failed.", error);
     showErrorToast(error.message);
+  } finally {
+    confirmButton.disabled = false;
   }
 }
 
@@ -5133,6 +5190,18 @@ function downloadQuiz(quizId) {
   })();
 }
 
+function closeFileContextMenus(exceptWrap = null) {
+  document.querySelectorAll(".file-context-menu-wrap").forEach((wrap) => {
+    if (wrap === exceptWrap) return;
+    wrap.querySelector(".file-context-menu")?.setAttribute("hidden", "");
+    wrap.querySelector("[data-file-context-menu]")?.setAttribute("aria-expanded", "false");
+  });
+}
+
+document.addEventListener("pointerdown", (event) => {
+  if (!event.target.closest(".file-context-menu-wrap")) closeFileContextMenus();
+});
+
 document.addEventListener("click", async (event) => {
   if (event.target instanceof HTMLDialogElement && event.target.open) {
     const bounds = event.target.getBoundingClientRect();
@@ -5144,6 +5213,29 @@ document.addEventListener("click", async (event) => {
   }
   const target = event.target.closest("button, a, [data-close-dialog]");
   if (!target) return;
+  if (target.hasAttribute("data-file-context-menu")) {
+    const wrap = target.closest(".file-context-menu-wrap");
+    const panel = wrap?.querySelector(".file-context-menu");
+    if (!wrap || !panel) return;
+    const opening = panel.hidden;
+    closeFileContextMenus(wrap);
+    panel.hidden = !opening;
+    target.setAttribute("aria-expanded", String(opening));
+    if (opening) {
+      panel.style.visibility = "hidden";
+      const buttonRect = target.getBoundingClientRect();
+      panel.style.left = `${Math.max(8, Math.min(buttonRect.right - 150, window.innerWidth - 158))}px`;
+      panel.style.top = `${buttonRect.bottom + 4}px`;
+      panel.style.visibility = "";
+      const menuRect = panel.getBoundingClientRect();
+      if (menuRect.bottom > window.innerHeight - 8) {
+        panel.style.top = `${Math.max(8, buttonRect.top - menuRect.height - 4)}px`;
+      }
+    }
+    return;
+  }
+  if (target.closest(".file-context-menu")) closeFileContextMenus();
+  else if (!target.closest(".file-context-menu-wrap")) closeFileContextMenus();
   if (target.dataset.startDocumentCreate) {
     const menu = target.closest("[data-document-create-menu]");
     menu.querySelector("[data-document-create-options]").hidden = true;
@@ -5986,6 +6078,7 @@ document.addEventListener("input", (event) => {
 });
 
 document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") closeFileContextMenus();
   if (event.key === "Escape" && document.documentElement.classList.contains("mobile-nav-open")) {
     closeMobileNav();
     return;
@@ -6191,9 +6284,11 @@ document.addEventListener("change", async (event) => {
     return;
   }
   if (event.target.id !== "quiz-file") return;
-  const file = event.target.files?.[0];
-  document.querySelector("#quiz-file-name").textContent = file?.name || "No quiz file selected";
-  document.querySelector("#quiz-import-confirm").disabled = !file;
+  const files = [...(event.target.files ?? [])];
+  document.querySelector("#quiz-file-name").textContent = files.length
+    ? `${files.length} ${files.length === 1 ? "file" : "files"} selected`
+    : "No quiz file selected";
+  document.querySelector("#quiz-import-confirm").disabled = files.length === 0;
 });
 
 function documentDropLayout(event) {
@@ -6441,9 +6536,30 @@ async function refreshFocusedFileBrowser() {
   else if (page === "documents") await refreshDocumentBrowser();
 }
 
-window.addEventListener("focus", () => void refreshFocusedFileBrowser());
+async function refreshWorkspaceSnapshot() {
+  if (document.visibilityState !== "visible") return;
+  try {
+    const latest = await readServerWorkspace();
+    if (latest.revision === workspace.revision) return;
+    workspace = latest;
+    quizLibrary = workspace.quizzes.filter(validateQuiz);
+    normalizeClassColors();
+    render();
+    showToast("Workspace updated from another device.");
+  } catch (error) {
+    console.error("Could not refresh the workspace snapshot.", error);
+  }
+}
+
+window.addEventListener("focus", () => {
+  void refreshWorkspaceSnapshot();
+  void refreshFocusedFileBrowser();
+});
 document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "visible") void refreshFocusedFileBrowser();
+  if (document.visibilityState === "visible") {
+    void refreshWorkspaceSnapshot();
+    void refreshFocusedFileBrowser();
+  }
 });
 
 if ("serviceWorker" in navigator) {

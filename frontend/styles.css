@@ -710,6 +710,14 @@ h1 { margin-bottom: 8px; font-size: clamp(29px, 3.2vw, 39px); line-height: 1.2; 
 .notes-breadcrumb-separator { flex: 0 0 auto; color: var(--faint); font-size: 10px; }
 .notes-list { min-height: 80px; margin: 8px -5px 0; overflow-y: auto; }
 .note-browser-item { display: flex; min-width: 0; align-items: center; gap: 2px; padding-right: 4px; }
+.file-context-menu-wrap { position: relative; flex: 0 0 32px; }
+.file-context-menu-button { width: 32px; height: 32px; color: #8290a3; font-size: 18px; line-height: 1; }
+.file-context-menu-button:hover, .file-context-menu-button[aria-expanded="true"] { border-color: color-mix(in srgb, var(--mint) 50%, var(--line)); background: var(--panel-light); color: var(--mint); }
+.file-context-menu { position: fixed; z-index: 100; width: 150px; padding: 5px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); box-shadow: 0 12px 30px #0008; }
+.file-context-menu[hidden] { display: none; }
+.file-context-menu-item { display: flex; width: 100%; min-height: 34px; align-items: center; padding: 7px 9px; border: 0; border-radius: 5px; background: transparent; color: var(--ink); text-align: left; text-decoration: none; cursor: pointer; font-size: 11px; }
+.file-context-menu-item:hover { background: var(--panel-light); color: var(--mint); }
+.file-context-menu-item.danger:hover { background: #33232b; color: var(--red); }
 .note-browser-item:has(> .note-list-item.note-folder-item) { margin-bottom: 5px; }
 .note-list-item { display: flex; flex: 1; width: auto; min-width: 0; min-height: 40px; align-items: center; gap: 9px; padding: 7px 8px; border: 0; border-radius: 6px; background: transparent; color: #bdc9d7; text-align: left; cursor: pointer; font-size: 11px; }
 .note-list-item:hover, .note-list-item.selected { background: var(--panel-light); color: var(--mint); }

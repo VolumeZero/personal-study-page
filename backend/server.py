@@ -61,6 +61,8 @@ MAX_REQUEST_SIZE = 5 * 1024 * 1024
 MAX_NOTE_REQUEST_SIZE = 2 * 1024 * 1024
 MAX_NOTE_IMAGE_SIZE = 20 * 1024 * 1024
 MAX_DOCUMENT_UPLOAD_SIZE = 100 * 1024 * 1024
+MAX_PINNED_NOTES = 20
+MAX_PINNED_NOTE_FOLDERS = 20
 MAX_WOPI_FILE_SIZE = 100 * 1024 * 1024
 MAX_WOPI_TOKEN_AGE = 10 * 60 * 60
 MAX_WOPI_LOCK_AGE = 30 * 60
@@ -874,6 +876,23 @@ def move_notes_folder(source_path, destination_folder, destination_name=None):
     return destination_path
 
 
+def get_workspace_revision(connection):
+    row = connection.execute(
+        "SELECT value FROM app_metadata WHERE name = 'revision'"
+    ).fetchone()
+    return int(row["value"]) if row else 1
+
+
+def increment_workspace_revision(connection):
+    revision = get_workspace_revision(connection) + 1
+    connection.execute(
+        "INSERT INTO app_metadata (name, value) VALUES ('revision', ?) "
+        "ON CONFLICT(name) DO UPDATE SET value = excluded.value",
+        (str(revision),),
+    )
+    return revision
+
+
 def set_class_archived(class_id, archived):
     class_id = required_text(class_id, "Class id")
     if type(archived) is not bool:
@@ -901,17 +920,21 @@ def set_class_archived(class_id, archived):
         destination_parent = "" if not archived else "Archived"
         destination_name = original_folder if not archived else archive_folder_name
 
-        if archived:
-            archive_root = notes_path("Archived")
-            if not archive_root.exists():
-                archive_root.mkdir()
-                created_archive_root = True
-            elif not archive_root.is_dir():
-                raise FileExistsError("A note file named Archived already exists.")
-
-        moved_folder = move_notes_folder(source_folder, destination_parent, destination_name)
+        moved_folder = ""
+        source_path = notes_path(source_folder)
         old_prefix = source_folder
-        new_prefix = moved_folder
+        new_prefix = source_folder
+        if source_path.is_dir():
+            if archived:
+                archive_root = notes_path("Archived")
+                if not archive_root.exists():
+                    archive_root.mkdir()
+                    created_archive_root = True
+                elif not archive_root.is_dir():
+                    raise FileExistsError("A note file named Archived already exists.")
+
+            moved_folder = move_notes_folder(source_folder, destination_parent, destination_name)
+            new_prefix = moved_folder
 
         def move_pinned_path(path):
             if path == old_prefix:
@@ -949,6 +972,7 @@ def set_class_archived(class_id, archived):
                     ("pinned_note_folders", json.dumps(pinned_folders, ensure_ascii=False)),
                 ],
             )
+            increment_workspace_revision(connection)
     except Exception:
         if moved_folder:
             source_parent = source_folder.rpartition("/")[0]
@@ -1793,7 +1817,7 @@ def read_workspace():
         metadata = {
             row["name"]: row["value"]
             for row in connection.execute(
-                "SELECT name, value FROM app_metadata WHERE name IN ('theme', 'browser_storage_migrated', 'mobile_nav_side', 'dashboard_layout', 'pinned_notes', 'pinned_note_folders')"
+                "SELECT name, value FROM app_metadata WHERE name IN ('theme', 'browser_storage_migrated', 'mobile_nav_side', 'dashboard_layout', 'pinned_notes', 'pinned_note_folders', 'revision')"
             )
         }
     return {
@@ -1812,6 +1836,7 @@ def read_workspace():
         "pinnedNotes": json.loads(metadata.get("pinned_notes", "[]")),
         "pinnedNoteFolders": json.loads(metadata.get("pinned_note_folders", "[]")),
         "browserStorageMigrated": metadata.get("browser_storage_migrated") == "1",
+        "revision": int(metadata.get("revision", "1")),
     }
 
 
@@ -2818,6 +2843,7 @@ def save_imported_quiz(payload, file_name, class_id):
                         "INSERT INTO quiz_classes (quiz_id, class_id) VALUES (?, ?)",
                         (quiz["id"], class_id),
                     )
+                increment_workspace_revision(connection)
     except sqlite3.Error:
         remove_quiz_assets([quiz["id"]])
         raise
@@ -3620,6 +3646,55 @@ class FieldnotesHandler(SimpleHTTPRequestHandler):
 
     def do_POST(self):
         path = urlsplit(self.path).path
+        if path == "/api/notes/pinned":
+            if not self.require_authentication():
+                return
+            try:
+                data = self.read_json_body(4096)
+                kind = data.get("kind")
+                item_path = data.get("path")
+                pinned = data.get("pinned")
+                if kind not in ("note", "folder"):
+                    raise ValueError("Pinned item kind must be note or folder.")
+                if not isinstance(item_path, str) or not item_path.strip():
+                    raise ValueError("Pinned item path must be a non-empty string.")
+                if type(pinned) is not bool:
+                    raise ValueError("Pinned must be true or false.")
+                metadata_name = "pinned_notes" if kind == "note" else "pinned_note_folders"
+                limit = MAX_PINNED_NOTES if kind == "note" else MAX_PINNED_NOTE_FOLDERS
+                with closing(connect_database()) as connection:
+                    with connection:
+                        row = connection.execute(
+                            "SELECT value FROM app_metadata WHERE name = ?",
+                            (metadata_name,),
+                        ).fetchone()
+                        try:
+                            items = json.loads(row["value"]) if row else []
+                        except (json.JSONDecodeError, TypeError):
+                            items = []
+                        if not isinstance(items, list):
+                            items = []
+                        items = [item for item in items if isinstance(item, str)]
+                        if pinned and item_path not in items:
+                            if len(items) >= limit:
+                                self.send_json(409, {"error": f"You can pin up to {limit} {kind}s."})
+                                return
+                            items.append(item_path)
+                        elif not pinned:
+                            items = [item for item in items if item != item_path]
+                        connection.execute(
+                            "INSERT INTO app_metadata (name, value) VALUES (?, ?) "
+                            "ON CONFLICT(name) DO UPDATE SET value = excluded.value",
+                            (metadata_name, json.dumps(items, ensure_ascii=False)),
+                        )
+                        revision = increment_workspace_revision(connection)
+                self.send_json(200, {"pinned": pinned, "path": item_path, "revision": revision})
+            except ValueError as error:
+                self.send_json(400, {"error": str(error)})
+            except sqlite3.Error:
+                logging.exception("Could not update pinned notes.")
+                self.send_json(500, {"error": "Could not update pinned items."})
+            return
         if path == "/api/auth/account/username":
             if not self.require_authentication():
                 return
@@ -4252,7 +4327,7 @@ class FieldnotesHandler(SimpleHTTPRequestHandler):
                         self.send_json(404, {"error": "Document folder not found."})
                         return
                     shutil.rmtree(target)
-                self.send_json(200, {"ok": True})
+                self.send_json(200, {"ok": True, "revision": revision})
             except ValueError as error:
                 self.send_json(400, {"error": str(error)})
             except FileNotFoundError:
@@ -4368,6 +4443,20 @@ class FieldnotesHandler(SimpleHTTPRequestHandler):
         except (json.JSONDecodeError, UnicodeDecodeError, ValueError) as error:
             self.send_json(400, {"error": str(error)})
             return
+
+        with closing(connect_database()) as connection:
+            current_revision = get_workspace_revision(connection)
+            incoming_revision = data.get("revision")
+            if incoming_revision is not None:
+                if not isinstance(incoming_revision, int) or isinstance(incoming_revision, bool):
+                    self.send_json(400, {"error": "Invalid workspace revision."})
+                    return
+                if incoming_revision != current_revision:
+                    self.send_json(409, {
+                        "error": "The workspace changed in another tab or device. Refresh and try again.",
+                        "revision": current_revision,
+                    })
+                    return
 
         connection = connect_database()
         created_note_folders = []
@@ -4588,6 +4677,7 @@ class FieldnotesHandler(SimpleHTTPRequestHandler):
                         ),
                     ],
                 )
+                revision = increment_workspace_revision(connection)
             database_saved = True
             if removed_quiz_ids:
                 remove_quiz_assets(removed_quiz_ids)
