@@ -1840,6 +1840,26 @@ def read_workspace():
     }
 
 
+def validate_dashboard_layout(layout):
+    if not isinstance(layout, dict):
+        raise ValueError("dashboardLayout must be an object.")
+    order = layout.get("order")
+    hidden = layout.get("hidden")
+    wide = layout.get("wide")
+    if not isinstance(order, list) or not isinstance(hidden, list) or not isinstance(wide, list):
+        raise ValueError("dashboardLayout arrays are invalid.")
+    if len(order) != len(DASHBOARD_WIDGET_IDS) or set(order) != DASHBOARD_WIDGET_IDS:
+        raise ValueError("dashboardLayout order is invalid.")
+    if len(set(order)) != len(order):
+        raise ValueError("dashboardLayout order contains duplicates.")
+    for values in (hidden, wide):
+        if len(set(values)) != len(values) or any(
+            not isinstance(widget_id, str) or widget_id not in DASHBOARD_WIDGET_IDS
+            for widget_id in values
+        ):
+            raise ValueError("dashboardLayout selections are invalid.")
+
+
 def required_text(value, field, allow_empty=False):
     if not isinstance(value, str) or (not allow_empty and not value.strip()):
         raise ValueError(f"{field} must be a non-empty string.")
@@ -3646,6 +3666,105 @@ class FieldnotesHandler(SimpleHTTPRequestHandler):
 
     def do_POST(self):
         path = urlsplit(self.path).path
+        if path == "/api/settings/preferences":
+            if not self.require_authentication():
+                return
+            try:
+                data = self.read_json_body(4096)
+                theme = data.get("theme")
+                mobile_nav_side = data.get("mobileNavSide")
+                dashboard_layout = data.get("dashboardLayout")
+                metadata_updates = []
+                if theme is not None:
+                    if not isinstance(theme, str) or theme not in THEME_IDS:
+                        raise ValueError("The selected theme is not available.")
+                    metadata_updates.append(("theme", theme))
+                if mobile_nav_side is not None:
+                    if mobile_nav_side not in ("left", "right"):
+                        raise ValueError("The mobile navigation side must be left or right.")
+                    metadata_updates.append(("mobile_nav_side", mobile_nav_side))
+                if dashboard_layout is not None:
+                    if not isinstance(dashboard_layout, dict):
+                        raise ValueError("dashboardLayout must be an object.")
+                    validate_dashboard_layout(dashboard_layout)
+                    metadata_updates.append(("dashboard_layout", json.dumps(dashboard_layout, ensure_ascii=False)))
+                if not metadata_updates:
+                    raise ValueError("No preference was provided.")
+                with closing(connect_database()) as connection:
+                    with connection:
+                        connection.executemany(
+                            "INSERT INTO app_metadata (name, value) VALUES (?, ?) "
+                            "ON CONFLICT(name) DO UPDATE SET value = excluded.value",
+                            metadata_updates,
+                        )
+                        revision = increment_workspace_revision(connection)
+                self.send_json(200, {"ok": True, "revision": revision})
+            except ValueError as error:
+                self.send_json(400, {"error": str(error)})
+            except sqlite3.Error:
+                logging.exception("Could not save workspace preferences.")
+                self.send_json(500, {"error": "Could not save workspace preferences."})
+            return
+        if path == "/api/quizzes/progress":
+            if not self.require_authentication():
+                return
+            try:
+                data = self.read_json_body(MAX_REQUEST_SIZE)
+                quiz_id = data.get("quizId")
+                progress = data.get("progress")
+                if not isinstance(quiz_id, str) or not quiz_id.strip():
+                    raise ValueError("Quiz id must be a non-empty string.")
+                if progress is not None and not isinstance(progress, dict):
+                    raise ValueError("Quiz progress must be an object or null.")
+                with closing(connect_database()) as connection:
+                    with connection:
+                        if progress is None:
+                            connection.execute(
+                                "DELETE FROM paused_quiz_runs WHERE quiz_id = ?",
+                                (quiz_id,),
+                            )
+                        else:
+                            connection.execute(
+                                "INSERT INTO paused_quiz_runs (quiz_id, data) "
+                                "VALUES (?, ?) "
+                                "ON CONFLICT(quiz_id) DO UPDATE SET data = excluded.data",
+                                (quiz_id, json.dumps(progress, ensure_ascii=False)),
+                            )
+                        revision = increment_workspace_revision(connection)
+                self.send_json(200, {"ok": True, "revision": revision})
+            except ValueError as error:
+                self.send_json(400, {"error": str(error)})
+            except sqlite3.Error:
+                logging.exception("Could not save quiz progress.")
+                self.send_json(500, {"error": "Could not save quiz progress."})
+            return
+        if path == "/api/quizzes/result":
+            if not self.require_authentication():
+                return
+            try:
+                data = self.read_json_body(MAX_REQUEST_SIZE)
+                quiz_id = data.get("quizId")
+                result = data.get("result")
+                if not isinstance(quiz_id, str) or not quiz_id.strip():
+                    raise ValueError("Quiz id must be a non-empty string.")
+                if not isinstance(result, dict):
+                    raise ValueError("Quiz result must be an object.")
+                with closing(connect_database()) as connection:
+                    with connection:
+                        connection.execute(
+                            "INSERT INTO quiz_best_results (quiz_id, data) "
+                            "VALUES (?, ?) "
+                            "ON CONFLICT(quiz_id) DO UPDATE SET data = excluded.data",
+                            (quiz_id, json.dumps(result, ensure_ascii=False)),
+                        )
+                        revision = increment_workspace_revision(connection)
+                self.send_json(200, {"ok": True, "revision": revision})
+            except ValueError as error:
+                self.send_json(400, {"error": str(error)})
+            except sqlite3.Error:
+                logging.exception("Could not save quiz result.")
+                self.send_json(500, {"error": "Could not save quiz result."})
+            return
         if path == "/api/notes/pinned":
             if not self.require_authentication():
                 return

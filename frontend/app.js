@@ -133,6 +133,7 @@ let documentDragDepth = 0;
 let dashboardWeekRequestId = 0;
 let toastTimer;
 let dashboardLayoutSaveQueue = Promise.resolve();
+let workspaceSaveConflict = false;
 
 function isValidDashboardLayout(layout) {
   const widgetIds = DASHBOARD_WIDGETS.map((widget) => widget.id);
@@ -464,6 +465,7 @@ function makeId() {
 }
 
 async function saveWorkspace() {
+  workspaceSaveConflict = false;
   try {
     const response = await fetch("/api/state", {
       method: "PUT",
@@ -471,14 +473,24 @@ async function saveWorkspace() {
       body: JSON.stringify(workspace)
     });
     const data = await response.json();
-    if (!response.ok) throw new Error(data.error || `Workspace save failed with status ${response.status}.`);
+    if (!response.ok) {
+      if (response.status === 409) {
+        workspaceSaveConflict = true;
+        const conflictError = new Error(data.error || "The workspace changed in another tab or device.");
+        conflictError.status = 409;
+        throw conflictError;
+      }
+      throw new Error(data.error || `Workspace save failed with status ${response.status}.`);
+    }
     if (Number.isInteger(data.revision) && data.revision >= 1) {
       workspace.revision = data.revision;
     }
     return true;
   } catch (error) {
     console.error("Could not save workspace data to the server.", error);
-    showErrorToast(error.message || "Your changes could not be saved to the server. Check your connection and try again.");
+    if (error.status !== 409) {
+      showErrorToast(error.message || "Your changes could not be saved to the server. Check your connection and try again.");
+    }
     return false;
   }
 }
@@ -489,6 +501,9 @@ async function persistWorkspace() {
     workspace = await readServerWorkspace();
     quizLibrary = workspace.quizzes.filter(validateQuiz);
     render();
+    if (workspaceSaveConflict) {
+      showToast("Workspace changed in another tab or device. The latest state is loaded; try the action again.");
+    }
   } catch (error) {
     console.error("Could not reload the server workspace after a failed save.", error);
     showToast("The server workspace could not be reloaded. Refresh the page when the server is available.");
@@ -2492,10 +2507,24 @@ function renderDashboardWidgetControls() {
 
 function saveDashboardLayout(refreshControls = false) {
   const save = async () => {
-    const saved = await persistWorkspace();
-    if (saved && page === "dashboard") renderDashboard();
-    if (refreshControls || !saved) renderDashboardWidgetControls();
-    return saved;
+    try {
+      const response = await fetch("/api/settings/preferences", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ dashboardLayout: workspace.dashboardLayout })
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Could not save the dashboard layout.");
+      if (Number.isInteger(data.revision)) workspace.revision = data.revision;
+      if (page === "dashboard") renderDashboard();
+      if (refreshControls) renderDashboardWidgetControls();
+      return true;
+    } catch (error) {
+      console.error("Could not save dashboard layout.", error);
+      showErrorToast(error.message);
+      renderDashboardWidgetControls();
+      return false;
+    }
   };
   dashboardLayoutSaveQueue = dashboardLayoutSaveQueue.then(save, save);
   return dashboardLayoutSaveQueue;
@@ -2653,10 +2682,24 @@ function getPausedQuizProgress(quiz) {
 }
 
 async function writePausedQuizProgress(quizId, progress) {
-  const runs = readPausedQuizRuns();
-  if (progress) runs[quizId] = progress;
-  else delete runs[quizId];
-  return persistWorkspace();
+  try {
+    const response = await fetch("/api/quizzes/progress", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ quizId, progress })
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || "Could not save quiz progress.");
+    const runs = readPausedQuizRuns();
+    if (progress) runs[quizId] = progress;
+    else delete runs[quizId];
+    if (Number.isInteger(data.revision)) workspace.revision = data.revision;
+    return true;
+  } catch (error) {
+    console.error("Could not save quiz progress.", error);
+    showErrorToast(error.message);
+    return false;
+  }
 }
 
 async function clearPausedQuizProgress(quizId) {
@@ -4797,7 +4840,24 @@ async function saveBestQuizResult() {
       manualCorrect: answer?.manualCorrect ?? null
     }))
   };
-  if (!await persistWorkspace()) return false;
+  try {
+    const response = await fetch("/api/quizzes/result", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        quizId: activeQuiz.id,
+        result: workspace.bestQuizResults[activeQuiz.id]
+      })
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || "Could not save the quiz result.");
+    if (Number.isInteger(data.revision)) workspace.revision = data.revision;
+  } catch (error) {
+    console.error("Could not save quiz result.", error);
+    workspace.bestQuizResults = await readServerWorkspace().then((latest) => latest.bestQuizResults).catch(() => workspace.bestQuizResults);
+    showErrorToast(error.message);
+    return false;
+  }
   return true;
 }
 
@@ -5579,11 +5639,23 @@ document.addEventListener("click", async (event) => {
       console.error("An unavailable theme palette was selected.");
       return;
     }
-    workspace.theme = theme.id;
-    if (!await persistWorkspace()) return;
-    applyTheme(theme.id);
-    renderSettings();
-    showToast(`${theme.name} theme saved to your study workspace.`);
+    try {
+      const response = await fetch("/api/settings/preferences", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ theme: theme.id })
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Could not save the theme.");
+      workspace.theme = theme.id;
+      if (Number.isInteger(data.revision)) workspace.revision = data.revision;
+      applyTheme(theme.id);
+      renderSettings();
+      showToast(`${theme.name} theme saved to your study workspace.`);
+    } catch (error) {
+      console.error("Could not save theme.", error);
+      showErrorToast(error.message);
+    }
     return;
   }
   if (target.dataset.mobileNavSide) {
@@ -5592,11 +5664,23 @@ document.addEventListener("click", async (event) => {
       console.error("An unavailable mobile navigation position was selected.");
       return;
     }
-    workspace.mobileNavSide = side;
-    if (!await persistWorkspace()) return;
-    applyMobileNavSide(side);
-    renderSettings();
-    showToast(`Mobile navigation set to the ${side} side.`);
+    try {
+      const response = await fetch("/api/settings/preferences", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mobileNavSide: side })
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Could not save the mobile navigation position.");
+      workspace.mobileNavSide = side;
+      if (Number.isInteger(data.revision)) workspace.revision = data.revision;
+      applyMobileNavSide(side);
+      renderSettings();
+      showToast(`Mobile navigation set to the ${side} side.`);
+    } catch (error) {
+      console.error("Could not save mobile navigation position.", error);
+      showErrorToast(error.message);
+    }
     return;
   }
   if (target.hasAttribute("data-refresh-notes")) {
