@@ -2751,10 +2751,13 @@ function renderQuizzes() {
     const bestResultButton = bestResult
       ? `<button class="button button-quiet button-small quiz-best-result-button" data-view-best-result="${escapeHtml(quiz.id)}">View best · ${bestResult.correct}/${bestResult.total}${bestResultPercent === null ? "" : ` · ${bestResultPercent}%`}</button>`
       : "";
+    const exporter = typeof quiz.exportedBy === "string" && quiz.exportedBy.trim()
+      ? `<div class="quiz-exported-by">Exported by ${escapeHtml(quiz.exportedBy)}</div>`
+      : "";
     const practiceActions = pausedProgress
       ? `<button class="button button-primary button-small quiz-resume-button" data-resume-quiz="${escapeHtml(quiz.id)}">Resume quiz <span>↗</span></button><button class="button button-quiet button-small" data-start-quiz="${escapeHtml(quiz.id)}">Start over</button>`
       : `<button class="button button-primary button-small" data-start-quiz="${escapeHtml(quiz.id)}">Start practice <span>↗</span></button>`;
-    return `<article class="quiz-card${cardClass}"${cardStyle}><div class="quiz-card-labels"><div class="quiz-tag">${escapeHtml(badgeLabel)}</div><span class="quiz-status ${quizStatus.className}">${quizStatus.label}</span></div><h3>${escapeHtml(quiz.title)}</h3><p>${escapeHtml(quiz.description || "A quick practice session to help it stick.")}</p><div class="quiz-meta"><span>${quiz.questions.length} QUESTIONS</span><span>·</span><span>SELF-PACED</span></div><div class="quiz-assignment"><label>Course<select data-quiz-class="${escapeHtml(quiz.id)}"><option value="">Unassigned</option>${classOptions}</select></label></div><div class="quiz-card-actions">${practiceActions}<button class="button button-quiet button-small" data-edit-quiz="${escapeHtml(quiz.id)}">Edit</button></div><div class="quiz-card-secondary-actions"><button class="button button-quiet button-small" data-export-quiz="${escapeHtml(quiz.id)}">↓ Export .quiz</button>${bestResultButton}<button class="button button-danger button-small" data-delete-quiz="${escapeHtml(quiz.id)}" aria-label="Delete ${escapeHtml(quiz.title)}">Delete</button></div>${quiz.answerKeyNote ? `<div class="quiz-warning">${escapeHtml(quiz.answerKeyNote)}</div>` : ""}</article>`;
+    return `<article class="quiz-card${cardClass}"${cardStyle}><div class="quiz-card-labels"><div class="quiz-tag">${escapeHtml(badgeLabel)}</div><span class="quiz-status ${quizStatus.className}">${quizStatus.label}</span></div><h3>${escapeHtml(quiz.title)}</h3><p>${escapeHtml(quiz.description || "A quick practice session to help it stick.")}</p><div class="quiz-meta"><span>${quiz.questions.length} QUESTIONS</span><span>·</span><span>SELF-PACED</span></div>${exporter}<div class="quiz-assignment"><label>Course<select data-quiz-class="${escapeHtml(quiz.id)}"><option value="">Unassigned</option>${classOptions}</select></label></div><div class="quiz-card-actions">${practiceActions}<button class="button button-quiet button-small" data-edit-quiz="${escapeHtml(quiz.id)}">Edit</button></div><div class="quiz-card-secondary-actions"><button class="button button-quiet button-small" data-export-quiz="${escapeHtml(quiz.id)}">↓ Export .quiz</button>${bestResultButton}<button class="button button-danger button-small" data-delete-quiz="${escapeHtml(quiz.id)}" aria-label="Delete ${escapeHtml(quiz.title)}">Delete</button></div>${quiz.answerKeyNote ? `<div class="quiz-warning">${escapeHtml(quiz.answerKeyNote)}</div>` : ""}</article>`;
   };
   const cards = filteredQuizzes.map(renderQuizCard).join("");
   const emptyMessage = visibleQuizzes.length
@@ -4438,7 +4441,10 @@ function renderQuizQuestion() {
     : `<textarea class="answer-input" name="answer" placeholder="Write what you remember…">${escapeHtml(value)}</textarea>`;
   const image = renderQuizQuestionImage(activeQuiz, question);
   const percent = Math.round(((quizIndex + 1) / activeQuiz.questions.length) * 100);
-  app.innerHTML = `${pageHeading(quizReviewMode ? "A LITTLE MORE PRACTICE" : "TAKE A BREATH · YOU’VE GOT THIS", escapeHtml(activeQuiz.title), escapeHtml(activeQuiz.description || "Take your time. You can move back and forth through the questions."))}
+  const exporter = typeof activeQuiz.exportedBy === "string" && activeQuiz.exportedBy.trim()
+    ? ` · Exported by ${escapeHtml(activeQuiz.exportedBy)}`
+    : "";
+  app.innerHTML = `${pageHeading(quizReviewMode ? "A LITTLE MORE PRACTICE" : "TAKE A BREATH · YOU’VE GOT THIS", escapeHtml(activeQuiz.title), `${escapeHtml(activeQuiz.description || "Take your time. You can move back and forth through the questions.")}${exporter}`)}
     <section class="quiz-run-card"><div class="quiz-run-top"><span>QUESTION ${quizIndex + 1} OF ${activeQuiz.questions.length}</span><span>${percent}%</span></div><div class="progress-track"><div class="progress-fill" style="width:${percent}%"></div></div>
       <div class="quiz-study-toolbar"><button class="button button-quiet button-small" type="button" data-open-quiz-study>⌕ Study notes &amp; documents</button><span data-quiz-progress-status role="status">${quizReviewMode ? "Temporary review round." : "Progress saves automatically."}</span></div>
       <h2 class="question-prompt">${escapeHtml(question.text)}</h2>${image}${body}<div class="quiz-nav"><button class="button button-quiet" data-pause-quiz>${quizReviewMode ? "End review" : "Save &amp; exit"}</button><div class="quiz-nav-steps"><button class="button button-quiet" data-quiz-prev ${quizIndex === 0 ? "disabled" : ""}>← Previous</button><button class="button button-primary" data-quiz-next>${quizIndex === activeQuiz.questions.length - 1 ? "See my results" : "Next question"} <span>→</span></button></div></div>
@@ -4928,8 +4934,11 @@ function renderQuizResults() {
   const scorePercentText = scorePercent === null ? "" : ` · ${scorePercent}%`;
   const resultDate = bestResult ? new Date(bestResult.completedAt).toLocaleString() : "";
   const heading = viewingBestResult ? "Your best result." : quizReviewMode ? "Review round results." : "Your results.";
+  const exporter = typeof activeQuiz.exportedBy === "string" && activeQuiz.exportedBy.trim()
+    ? ` Exported by ${escapeHtml(activeQuiz.exportedBy)}.`
+    : "";
   const description = viewingBestResult
-    ? `Best saved result${resultDate ? ` · completed ${escapeHtml(resultDate)}` : ""}.`
+    ? `Best saved result${resultDate ? ` · completed ${escapeHtml(resultDate)}` : ""}.${exporter}`
     : quizReviewMode
       ? "This review round is temporary and won’t replace your saved best result."
       : "Review what you know and use the tricky bits to guide your next study session.";
@@ -5243,6 +5252,9 @@ function downloadQuiz(quizId) {
       link.download = `${quiz.id || "fieldnotes-quiz"}.quiz`;
       link.click();
       URL.revokeObjectURL(url);
+      workspace = await readServerWorkspace();
+      quizLibrary = workspace.quizzes.filter(validateQuiz);
+      render();
     } catch (error) {
       console.error("Quiz export failed.", error);
       showToast(error.message);

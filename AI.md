@@ -34,6 +34,7 @@ Recommended optional quiz fields:
 
 - `id`: stable, unique, lowercase identifier using hyphens.
 - `category`, `description`, `source`, `answerKeyNote`: strings. `answerKeyNote` is shown as a warning in the quiz library.
+- `exportedBy`: app-managed exporter username. Preserve this field if it is already present in an imported quiz; do not invent or replace it.
 
 ## Question formats
 

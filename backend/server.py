@@ -2745,6 +2745,9 @@ def quiz_answer_is_blank(answer):
 def validate_importable_quiz(quiz):
     if not isinstance(quiz, dict):
         raise ValueError("The quiz file must contain one JSON object.")
+    exported_by = quiz.get("exportedBy")
+    if exported_by is not None:
+        required_text(exported_by, "Exported by", allow_empty=True)
     if "id" in quiz and quiz["id"] not in (None, ""):
         required_text(quiz["id"], "Quiz id")
     required_text(quiz.get("title"), "Quiz title")
@@ -3516,6 +3519,17 @@ class FieldnotesHandler(SimpleHTTPRequestHandler):
                     self.send_json(404, {"error": "Quiz not found."})
                     return
                 quiz = json.loads(row["data"])
+                account = auth_account()
+                username = account["username"] if account is not None else ""
+                if not isinstance(quiz.get("exportedBy"), str) or not quiz["exportedBy"].strip():
+                    quiz["exportedBy"] = username or "Unknown user"
+                    with closing(connect_database()) as connection:
+                        with connection:
+                            connection.execute(
+                                "UPDATE quizzes SET data = ? WHERE id = ?",
+                                (json.dumps(quiz, ensure_ascii=False), quiz_id),
+                            )
+                            increment_workspace_revision(connection)
                 package = build_quiz_package(quiz)
                 raw_name = str(quiz.get("id", "fieldnotes-quiz"))
                 safe_name = re.sub(r'[^A-Za-z0-9._-]+', "-", raw_name).strip("-._") or "fieldnotes-quiz"
